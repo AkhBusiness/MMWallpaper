@@ -1,10 +1,12 @@
-//! The video behind the desktop icons.
+//! The videos behind the desktop icons, one for each screen.
 //!
-//! Windows' own player (Media Foundation) reads the video and decodes it on the graphics card. Each
-//! picture is drawn into a window that sits between the desktop's background and its icons. All of it
-//! happens on one thread of its own, so the app's window is never held up.
+//! Windows' own player (Media Foundation) reads a video and decodes it on the graphics card. Each
+//! picture is drawn into a window that sits between the desktop's background and its icons. Every
+//! screen with a video has one thread of its own for all of this, so the app's window is never held
+//! up, and each screen is drawn at its own pace.
 
 use std::{
+    collections::HashMap,
     ffi::c_void,
     os::windows::ffi::OsStrExt,
     path::Path,
@@ -27,10 +29,11 @@ use windows::{
             },
             Dxgi::{
                 Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
-                IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT,
-                DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1, IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, DXGI_MWA_NO_ALT_ENTER,
+                DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT,
             },
-            Gdi::{MapWindowPoints, ValidateRect},
+            Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MapWindowPoints, ValidateRect, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW},
         },
         Media::MediaFoundation::{
             IMFAttributes, IMFDXGIDeviceManager, IMFMediaEngine, IMFMediaEngineClassFactory, IMFMediaEngineNotify,
@@ -44,25 +47,72 @@ use windows::{
         },
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW,
-            GetSystemMetrics, IsWindow, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageTimeoutW,
-            SetWindowPos, ShowWindow, WaitMessage, MSG, PM_REMOVE, SMTO_NORMAL, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_QUIT,
-            WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE,
+            GetWindowRect, IsWindow, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageTimeoutW, SetWindowPos,
+            ShowWindow, WaitMessage, MSG, PM_REMOVE, SMTO_NORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA,
+            WM_APP, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_QUIT, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE,
         },
     },
 };
 
-/// What the app's window is told.
+/// One of the PC's screens.
+#[derive(Clone, PartialEq, serde::Serialize)]
+pub struct Screen {
+    /// Windows' own name for it, such as `\\.\DISPLAY2`.
+    pub id: String,
+    /// The number in that name, which is the one Windows shows in its display settings.
+    pub number: u32,
+    pub main: bool,
+    /// Where it is among the screens, and its size, in pixels.
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// The screens that are connected now, by number.
+pub fn screens() -> Vec<Screen> {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(monitor, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            let id = String::from_utf16_lossy(&info.szDevice).trim_end_matches('\0').to_string();
+            let digits = id.trim_end_matches(|c: char| !c.is_ascii_digit());
+            let number = digits[digits.trim_end_matches(|c: char| c.is_ascii_digit()).len()..].parse().unwrap_or(0);
+            let area = info.monitorInfo.rcMonitor;
+            const MAIN: u32 = 1;
+            (*(list.0 as *mut Vec<Screen>)).push(Screen {
+                id,
+                number,
+                main: info.monitorInfo.dwFlags & MAIN != 0,
+                left: area.left,
+                top: area.top,
+                width: area.right - area.left,
+                height: area.bottom - area.top,
+            });
+        }
+        true.into()
+    }
+    let mut list: Vec<Screen> = Vec::new();
+    // SAFETY: `add` is only called during this call, with the list that lives here.
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut list as *mut Vec<Screen> as isize));
+    }
+    list.sort_by_key(|screen| screen.number);
+    list
+}
+
+/// What the app's window is told about a screen.
 pub enum Event {
     /// The first picture of the video is on the desktop.
     Playing,
     /// Windows could not play the file.
     Failed,
-    /// The desktop took the video away, as when Explorer is started again.
+    /// The video was taken away without being asked for: the screen was unplugged or changed, or Explorer was started again.
     Stopped,
 }
 
-type Notify = Arc<dyn Fn(Event) + Send + Sync>;
+/// Told the screen's `id` and what happened there.
+type Notify = Arc<dyn Fn(&str, Event) + Send + Sync>;
 
 /// Play this file. The file's name comes with the message, as a boxed `Vec<u16>`.
 const PLAY: u32 = WM_APP + 1;
@@ -70,11 +120,13 @@ const PLAY: u32 = WM_APP + 1;
 const PLAYER: u32 = WM_APP + 2;
 
 pub struct Wallpaper {
-    running: Mutex<Option<Running>>,
+    /// The screens that have a video, by `id`.
+    running: Mutex<HashMap<String, Running>>,
     notify: Notify,
 }
 
 struct Running {
+    screen: Screen,
     /// The window's handle, as a number so that it can cross threads.
     window: isize,
     thread: thread::JoinHandle<()>,
@@ -82,21 +134,35 @@ struct Running {
     closing: Arc<AtomicBool>,
 }
 
+impl Running {
+    fn close(self) {
+        self.closing.store(true, Ordering::Relaxed);
+        // SAFETY: a handle of a window that is gone only makes the call fail.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(self.window as *mut c_void)), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        let _ = self.thread.join();
+    }
+}
+
 impl Wallpaper {
-    pub fn new(notify: impl Fn(Event) + Send + Sync + 'static) -> Self {
+    pub fn new(notify: impl Fn(&str, Event) + Send + Sync + 'static) -> Self {
         Self { running: Mutex::default(), notify: Arc::new(notify) }
     }
 
-    /// Plays the file behind the desktop icons, in place of any video playing now. What happens to it is told later.
-    pub fn play(&self, file: &Path) -> Result<(), ()> {
+    /// Plays the file behind the icons of this screen, in place of any video there now. What happens to it is told later.
+    pub fn play(&self, screen: &Screen, file: &Path) -> Result<(), ()> {
         let mut running = self.running.lock().unwrap();
-        if running.as_ref().is_some_and(|r| r.thread.is_finished()) {
-            *running = None;
+        // Start again when the old one ended by itself, or was made for the screen as it was before.
+        if running.get(&screen.id).is_some_and(|r| r.thread.is_finished() || r.screen != *screen) {
+            if let Some(old) = running.remove(&screen.id) {
+                old.close();
+            }
         }
-        if running.is_none() {
-            *running = Some(start(self.notify.clone())?);
+        if !running.contains_key(&screen.id) {
+            running.insert(screen.id.clone(), start(screen.clone(), self.notify.clone())?);
         }
-        let window = HWND(running.as_ref().unwrap().window as *mut c_void);
+        let window = HWND(running[&screen.id].window as *mut c_void);
         let name: Vec<u16> = file.as_os_str().encode_wide().collect();
         let name = Box::into_raw(Box::new(name));
         // SAFETY: the box is taken back by the thread that reads the message, or here when it was not sent.
@@ -109,36 +175,42 @@ impl Wallpaper {
         Ok(())
     }
 
-    /// Takes the video away, which shows the old background again.
-    pub fn stop(&self) {
-        let Some(running) = self.running.lock().unwrap().take() else { return };
-        running.closing.store(true, Ordering::Relaxed);
-        // SAFETY: a handle of a window that is gone only makes the call fail.
-        unsafe {
-            let _ = PostMessageW(Some(HWND(running.window as *mut c_void)), WM_CLOSE, WPARAM(0), LPARAM(0));
+    /// Takes the video away from one screen, which shows its old background again.
+    pub fn reset(&self, screen: &str) {
+        let old = self.running.lock().unwrap().remove(screen);
+        if let Some(old) = old {
+            old.close();
         }
-        let _ = running.thread.join();
+    }
+
+    /// Takes the videos away from all screens.
+    pub fn stop(&self) {
+        let all: Vec<Running> = self.running.lock().unwrap().drain().map(|(_, running)| running).collect();
+        for running in all {
+            running.close();
+        }
     }
 }
 
-fn start(notify: Notify) -> Result<Running, ()> {
+fn start(screen: Screen, notify: Notify) -> Result<Running, ()> {
     let (ready, window) = mpsc::channel();
     let closing = Arc::new(AtomicBool::new(false));
-    let asked = closing.clone();
+    let (asked, place) = (closing.clone(), screen.clone());
     let thread = thread::Builder::new()
         .name("wallpaper".into())
         .spawn(move || {
+            let tell = |event| notify(&place.id, event);
             // SAFETY: everything made here is used and dropped on this thread.
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_ok() {
-                    let player = Player::new().ok();
+                    let player = Player::new(place.clone()).ok();
                     let _ = ready.send(player.as_ref().map(|p| p.window.0 as isize));
                     if let Some(mut player) = player {
-                        player.run(&notify);
+                        player.run(&tell);
                         drop(player);
                         if !asked.load(Ordering::Relaxed) {
-                            notify(Event::Stopped);
+                            tell(Event::Stopped);
                         }
                     }
                     let _ = MFShutdown();
@@ -148,7 +220,7 @@ fn start(notify: Notify) -> Result<Running, ()> {
         })
         .map_err(|_| ())?;
     match window.recv() {
-        Ok(Some(window)) => Ok(Running { window, thread, closing }),
+        Ok(Some(window)) => Ok(Running { screen, window, thread, closing }),
         _ => {
             let _ = thread.join();
             Err(())
@@ -172,34 +244,36 @@ impl IMFMediaEngineNotify_Impl for News_Impl {
     }
 }
 
+type Tell<'a> = &'a dyn Fn(Event);
+
 struct Player {
+    screen: Screen,
     window: HWND,
     engine: IMFMediaEngine,
     swap_chain: IDXGISwapChain1,
-    /// The screen, to wait for the moment it shows a new picture.
+    /// The screen as the graphics card knows it, to wait for the moment it shows a new picture.
     output: Option<IDXGIOutput>,
-    /// Width and height of the screen, in pixels.
-    size: (i32, i32),
     /// The part of the video that is shown, so that it fills the screen without being stretched.
     crop: MFVideoNormalizedRect,
     /// The video is open, so pictures may come.
     loaded: bool,
     /// The video's first picture is on the desktop, and the app's window knows.
     shown: bool,
+    /// When it was last made sure that the screen is still where it was.
+    checked: Instant,
 }
 
 impl Player {
-    unsafe fn new() -> windows::core::Result<Self> {
-        let size = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let window = desktop_window(size)?;
-        let made = Self::with_window(window, size);
+    unsafe fn new(screen: Screen) -> windows::core::Result<Self> {
+        let window = desktop_window(&screen)?;
+        let made = Self::with_window(window, screen);
         if made.is_err() {
             let _ = DestroyWindow(window);
         }
         made
     }
 
-    unsafe fn with_window(window: HWND, size: (i32, i32)) -> windows::core::Result<Self> {
+    unsafe fn with_window(window: HWND, screen: Screen) -> windows::core::Result<Self> {
         let mut device: Option<ID3D11Device> = None;
         D3D11CreateDevice(
             None,
@@ -216,11 +290,10 @@ impl Player {
         // The player uses the graphics card from its own threads.
         let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
 
-        let adapter: IDXGIAdapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
-        let factory: IDXGIFactory2 = adapter.GetParent()?;
+        let factory: IDXGIFactory2 = device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
         let description = DXGI_SWAP_CHAIN_DESC1 {
-            Width: size.0 as u32,
-            Height: size.1 as u32,
+            Width: screen.width as u32,
+            Height: screen.height as u32,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -251,11 +324,12 @@ impl Player {
         engine.SetLoop(true)?;
         engine.SetMuted(true)?;
 
-        Ok(Self { window, engine, swap_chain, output: main_screen(&adapter), size, crop: WHOLE, loaded: false, shown: false })
+        let output = output_of(&screen);
+        Ok(Self { screen, window, engine, swap_chain, output, crop: WHOLE, loaded: false, shown: false, checked: Instant::now() })
     }
 
-    /// Goes on until the window is closed.
-    unsafe fn run(&mut self, notify: &Notify) {
+    /// Goes on until the window is closed, or the screen is no longer where it was.
+    unsafe fn run(&mut self, tell: Tell) {
         let mut message = MSG::default();
         loop {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -264,22 +338,37 @@ impl Player {
                     PLAY if message.hwnd == self.window => {
                         let name = Box::from_raw(message.lParam.0 as *mut Vec<u16>);
                         if self.open(&name).is_err() {
-                            self.fail(notify);
+                            self.fail(tell);
                         }
                     }
-                    PLAYER if message.hwnd == self.window => self.hear(message.wParam.0 as i32, notify),
+                    PLAYER if message.hwnd == self.window => self.hear(message.wParam.0 as i32, tell),
                     _ => {
                         DispatchMessageW(&message);
                     }
                 }
             }
-            if self.loaded {
-                self.wait_for_screen();
-                self.draw(notify);
-            } else {
+            if !self.loaded {
                 let _ = WaitMessage();
+                continue;
             }
+            if self.checked.elapsed() > Duration::from_secs(2) {
+                self.checked = Instant::now();
+                if !self.in_place() {
+                    return;
+                }
+            }
+            self.wait_for_screen();
+            self.draw(tell);
         }
+    }
+
+    /// Whether the screen is still connected, with the same size and place, and the window still covers it.
+    unsafe fn in_place(&self) -> bool {
+        let screen = &self.screen;
+        let mut now = RECT::default();
+        screens().contains(screen)
+            && GetWindowRect(self.window, &mut now).is_ok()
+            && (now.left, now.top, now.right, now.bottom) == (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height)
     }
 
     /// Until the new video's first picture comes, the old video's last one stays.
@@ -290,26 +379,26 @@ impl Player {
         self.engine.Play()
     }
 
-    unsafe fn hear(&mut self, event: i32, notify: &Notify) {
+    unsafe fn hear(&mut self, event: i32, tell: Tell) {
         if event == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA.0 {
             let (mut width, mut height) = (0, 0);
             let _ = self.engine.GetNativeVideoSize(Some(&mut width), Some(&mut height));
             if width == 0 || height == 0 {
-                return self.fail(notify); // sound only
+                return self.fail(tell); // sound only
             }
-            self.crop = fill((width, height), self.size);
+            self.crop = fill((width, height), (self.screen.width, self.screen.height));
             self.loaded = true;
         } else if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 {
-            self.fail(notify);
+            self.fail(tell);
         }
     }
 
-    unsafe fn fail(&mut self, notify: &Notify) {
+    unsafe fn fail(&mut self, tell: Tell) {
         self.loaded = false;
         self.shown = false;
         let _ = self.engine.Pause(); // a file with only sound would go on
         let _ = ShowWindow(self.window, SW_HIDE);
-        notify(Event::Failed);
+        tell(Event::Failed);
     }
 
     /// Waits until the screen has shown a picture, which is when the next one can be handed over.
@@ -323,26 +412,26 @@ impl Player {
     }
 
     /// Draws the video's next picture, if it is time for it.
-    unsafe fn draw(&mut self, notify: &Notify) {
+    unsafe fn draw(&mut self, tell: Tell) {
         let mut time = 0i64;
         // Called directly, because only this exact answer means that there is a new picture.
         if (Interface::vtable(&self.engine).OnVideoStreamTick)(Interface::as_raw(&self.engine), &mut time) != S_OK {
             return;
         }
         let Ok(target) = self.swap_chain.GetBuffer::<ID3D11Texture2D>(0) else { return };
-        let whole = RECT { left: 0, top: 0, right: self.size.0, bottom: self.size.1 };
+        let whole = RECT { left: 0, top: 0, right: self.screen.width, bottom: self.screen.height };
         if self.engine.TransferVideoFrame(&target, Some(&self.crop), &whole, Some(&MFARGB::default())).is_err() {
             return;
         }
         drop(target);
         // This fails when the graphics card was taken away, as after a driver update.
         if self.swap_chain.Present(1, DXGI_PRESENT(0)).is_err() {
-            return self.fail(notify);
+            return self.fail(tell);
         }
         if !self.shown {
             self.shown = true;
             let _ = ShowWindow(self.window, SW_SHOWNA);
-            notify(Event::Playing);
+            tell(Event::Playing);
         }
     }
 }
@@ -374,15 +463,16 @@ fn fill(video: (u32, u32), screen: (i32, i32)) -> MFVideoNormalizedRect {
     }
 }
 
-/// The main screen, as the graphics card knows it.
-unsafe fn main_screen(adapter: &IDXGIAdapter) -> Option<IDXGIOutput> {
-    (0..).map_while(|i| adapter.EnumOutputs(i).ok()).find(|output| {
-        output.GetDesc().is_ok_and(|d| d.DesktopCoordinates.left == 0 && d.DesktopCoordinates.top == 0)
+/// The screen as the graphics cards know it. A PC can have more than one card.
+unsafe fn output_of(screen: &Screen) -> Option<IDXGIOutput> {
+    let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+    (0..).map_while(|i| factory.EnumAdapters1(i).ok()).flat_map(|adapter| (0..).map_while(move |i| adapter.EnumOutputs(i).ok())).find(|output| {
+        output.GetDesc().is_ok_and(|d| String::from_utf16_lossy(&d.DeviceName).trim_end_matches('\0') == screen.id)
     })
 }
 
-/// Makes the window for the video on the main screen, between the desktop's background and its icons.
-unsafe fn desktop_window(size: (i32, i32)) -> windows::core::Result<HWND> {
+/// Makes the window for the video on this screen, between the desktop's background and its icons.
+unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
     let desktop = FindWindowW(w!("Progman"), None)?;
     // Asks the desktop to put its background into a window of its own, called WorkerW.
     let _ = SendMessageTimeoutW(desktop, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
@@ -396,11 +486,11 @@ unsafe fn desktop_window(size: (i32, i32)) -> windows::core::Result<HWND> {
     let class = w!("MMWallpaper.Video");
     let module = GetModuleHandleW(None)?;
     let _ = RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: module.into(), lpszClassName: class, ..Default::default() });
-    // The parent covers all screens, and its corner is not always the main screen's corner.
-    let mut corner = [POINT { x: 0, y: 0 }];
+    // The parent covers all screens, so a place inside it is counted from the corner of them all.
+    let mut corner = [POINT { x: screen.left, y: screen.top }];
     MapWindowPoints(None, Some(parent), &mut corner);
     let (x, y) = (corner[0].x, corner[0].y);
-    let window = CreateWindowExW(WS_EX_NOACTIVATE, class, w!(""), WS_CHILD, x, y, size.0, size.1, Some(parent), None, Some(module.into()), None)?;
+    let window = CreateWindowExW(WS_EX_NOACTIVATE, class, w!(""), WS_CHILD, x, y, screen.width, screen.height, Some(parent), None, Some(module.into()), None)?;
     if inside {
         let _ = SetWindowPos(window, icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
@@ -435,5 +525,20 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             LRESULT(0)
         }
         _ => DefWindowProcW(window, message, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_the_screen_with_the_middle_of_the_video() {
+        let same = fill((1920, 1080), (2560, 1440));
+        assert_eq!((same.left, same.top, same.right, same.bottom), (0.0, 0.0, 1.0, 1.0));
+        let tall = fill((1080, 1920), (1920, 1080));
+        assert!((tall.left, tall.right) == (0.0, 1.0) && (tall.top - 0.3418).abs() < 0.001 && (tall.bottom - 0.6582).abs() < 0.001);
+        let wide = fill((3840, 1080), (1920, 1080));
+        assert_eq!((wide.left, wide.top, wide.right, wide.bottom), (0.25, 0.0, 0.75, 1.0));
     }
 }

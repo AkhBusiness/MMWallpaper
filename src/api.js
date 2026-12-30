@@ -6,6 +6,8 @@ const call = (name, args) => invoke(name, args).then(
 )
 
 window.api = {
-  chooseVideo: () => call('choose_video'),
+  screens: () => call('screens'),
+  chooseVideo: (screen) => call('choose_video', { screen }),
+  reset: (screen) => call('reset', { screen }),
   onWallpaper: (fn) => window.__TAURI__.event.listen('wallpaper', (e) => fn(e.payload))
 }

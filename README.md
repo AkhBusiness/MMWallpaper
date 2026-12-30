@@ -8,10 +8,11 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## What it does now
 
-- You choose one video, and it plays behind your desktop icons
-- It repeats, without sound
-- It fills the main screen
-- Closing MMWallpaper brings your old background back
+- You choose a video for a screen, and it plays behind the desktop icons
+- With several screens, each one can have its own video, and the list shows which video is on which screen
+- A video repeats, without sound, and fills its screen
+- **Reset old background** takes the video away from a screen
+- Closing MMWallpaper brings all old backgrounds back
 
 It plays what Windows itself can play: MP4, MOV, WMV, AVI, and often MKV and WebM.
 
