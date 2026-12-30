@@ -12,7 +12,10 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 - With several screens, each one can have its own video, and the list shows which video is on which screen
 - A video repeats, without sound, and fills its screen
 - **Reset old background** takes the video away from a screen
-- Closing MMWallpaper brings all old backgrounds back
+- The videos go on when you close the window. The MMWallpaper icon near the clock opens the window again, and its menu has **Pause**, **Play** and **Quit**
+- Your videos are remembered for the next time
+- **Start MMWallpaper with Windows** is a switch in the window
+- A video pauses by itself while a maximized window covers its screen. All videos pause while a game or another full-screen app is open, on a laptop that is not plugged in, and while the screen is off or the PC is locked
 
 It plays what Windows itself can play: MP4, MOV, WMV, AVI, and often MKV and WebM.
 

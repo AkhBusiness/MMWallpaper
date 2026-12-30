@@ -1801,9 +1801,11 @@ dependencies = [
 
 [[package]]
 name = "mmwallpaper"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "pmm-common",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2286,6 +2288,14 @@ dependencies = [
  "quick-xml",
  "serde",
  "time",
+]
+
+[[package]]
+name = "pmm-common"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

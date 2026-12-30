@@ -1,9 +1,9 @@
 const list = document.getElementById('screens')
 const message = document.getElementById('message')
+const autostart = document.getElementById('autostart')
 
-let screens = []
-// What each screen shows, by the screen's id: { name, state } or { error }. A screen that is not here has its old background.
-const shown = new Map()
+// The screens as the rows were made for them, to tell when the rows must be made again.
+let made = ''
 // The screens whose buttons wait for an answer.
 const busy = new Set()
 // The parts of each screen's row that change, by the screen's id.
@@ -16,17 +16,27 @@ function el(tag, className, text) {
   return node
 }
 
-function words(now) {
-  if (!now) return ['Old background', 'muted']
-  if (now.error) return [now.error, 'error']
-  if (now.state === 'opening') return [`Opening ${now.name}…`, '']
-  if (now.state === 'playing') return [`Playing ${now.name}`, '']
-  if (now.state === 'failed') return [`Windows can't play ${now.name}. Try another video.`, 'error']
-  return ['The video stopped. Choose it again.', 'error']
+const WHY = {
+  user: '',
+  away: '',
+  fullscreen: ': a full-screen app is open',
+  battery: ': the PC is on battery',
+  covered: ': a window covers this screen'
+}
+
+function words(video) {
+  if (!video) return ['Old background', 'muted']
+  const { name, stage, paused } = video
+  if (stage === 'failed') return [`Windows can't play ${name}. Try another video.`, 'error']
+  if (stage === 'blocked') return ['MMWallpaper could not reach the desktop.', 'error']
+  if (stage === 'stopped') return [`${name} stopped. Choose it again.`, 'error']
+  if (paused) return [`Paused ${name}${WHY[paused] ?? ''}`, '']
+  if (stage === 'playing') return [`Playing ${name}`, '']
+  return [`Opening ${name}…`, '']
 }
 
 // Makes the rows again. Only when the screens changed: a button that is replaced while it is being clicked loses the click.
-function build() {
+function build(screens) {
   rows.clear()
   list.replaceChildren(...screens.map((screen) => {
     const name = el('p', 'name', `Screen ${screen.number}`)
@@ -35,71 +45,63 @@ function build() {
     const state = el('p')
     state.dir = 'auto'
     const choose = el('button', 'primary', 'Choose video')
-    choose.addEventListener('click', () => chooseVideo(screen.id))
+    choose.addEventListener('click', () => act(screen.id, api.chooseVideo))
     const reset = el('button', '', 'Reset old background')
-    reset.addEventListener('click', () => resetScreen(screen.id))
+    reset.addEventListener('click', () => act(screen.id, api.reset))
     const actions = el('div', 'actions')
     actions.append(choose, reset)
     const item = el('li')
     item.append(name, state, actions)
-    rows.set(screen.id, { state, choose, reset })
+    rows.set(screen.id, { state, choose, reset, video: null })
     return item
   }))
-  update()
 }
 
 // Puts the words and the buttons of every row in line with what is known.
 function update() {
   for (const [id, row] of rows) {
-    const now = shown.get(id)
-    const [text, kind] = words(now)
+    const [text, kind] = words(row.video)
     row.state.textContent = text
     row.state.className = `state ${kind}`
     row.choose.disabled = busy.has(id)
-    row.reset.disabled = busy.has(id) || !now || !['opening', 'playing'].includes(now.state)
+    row.reset.disabled = busy.has(id) || !row.video
   }
 }
 
-async function chooseVideo(id) {
+async function act(id, what) {
   busy.add(id)
   update()
-  const { value, error } = await api.chooseVideo(id)
+  const { error } = await what(id)
   busy.delete(id)
-  if (error) shown.set(id, { error })
-  else if (value) shown.set(id, { name: value, state: 'opening' }) // nothing changes when no file was chosen
-  update()
-  if (error) refresh() // the screen may be gone
+  say(error)
+  await refresh()
 }
 
-async function resetScreen(id) {
-  busy.add(id)
-  update()
-  await api.reset(id)
-  busy.delete(id)
-  shown.delete(id)
-  update()
-}
-
-// Screens can be plugged in, unplugged or changed while the app is open.
-async function refresh() {
-  const { value, error } = await api.screens()
+function say(error) {
+  message.textContent = error ?? ''
   message.hidden = !error
-  if (error) return void (message.textContent = error)
-  if (JSON.stringify(value) === JSON.stringify(screens)) return
-  screens = value
-  for (const id of shown.keys()) {
-    if (!screens.some((screen) => screen.id === id)) shown.delete(id)
-  }
-  build()
 }
 
-api.onWallpaper(({ screen, state }) => {
-  const now = shown.get(screen)
-  if (!now) return // it was reset in the meantime
-  shown.set(screen, { name: now.name, state })
+// Asks the app how things are. It is the app that knows, because the videos go on while this window is closed.
+async function refresh() {
+  const { value, error } = await api.state()
+  if (error) return say(error)
+  const screens = value.screens.map(({ video, ...screen }) => screen)
+  if (JSON.stringify(screens) !== made) {
+    made = JSON.stringify(screens)
+    build(screens)
+  }
+  for (const { id, video } of value.screens) rows.get(id).video = video
+  autostart.checked = value.autostart
   update()
-  if (state === 'stopped') refresh()
+}
+
+autostart.addEventListener('change', async () => {
+  const { error } = await api.setAutostart(autostart.checked)
+  say(error)
+  refresh()
 })
 
+api.onChanged(refresh)
 window.addEventListener('focus', refresh)
 refresh()

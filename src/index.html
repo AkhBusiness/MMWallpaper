@@ -9,10 +9,14 @@
 <body>
 <main>
   <h1 class="row"><img src="common/icon.svg" alt="" width="32" height="32">MMWallpaper</h1>
-  <p class="muted">Choose a video for a screen. It plays behind the desktop icons, without sound, for as long as MMWallpaper is open.</p>
+  <p class="muted">Choose a video for a screen. It plays behind the desktop icons, without sound.</p>
   <ul id="screens"></ul>
   <p id="message" class="error" role="status" hidden></p>
+  <p class="muted hint">The videos go on playing when you close this window. To pause them or to quit, use the MMWallpaper icon near the clock.</p>
 </main>
+<footer>
+  <label class="check"><input id="autostart" type="checkbox"> <span>Start MMWallpaper with Windows</span></label>
+</footer>
 <script src="api.js"></script>
 <script src="renderer.js"></script>
 </body>

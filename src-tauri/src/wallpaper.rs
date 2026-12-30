@@ -118,6 +118,8 @@ type Notify = Arc<dyn Fn(&str, Event) + Send + Sync>;
 const PLAY: u32 = WM_APP + 1;
 /// News from the player, which speaks from threads of its own.
 const PLAYER: u32 = WM_APP + 2;
+/// Hold the video still, or let it go on. The message says which.
+const PAUSE: u32 = WM_APP + 3;
 
 pub struct Wallpaper {
     /// The screens that have a video, by `id`.
@@ -173,6 +175,16 @@ impl Wallpaper {
             }
         }
         Ok(())
+    }
+
+    /// Holds the video of one screen still, or lets it go on. A video that is held still uses no processor.
+    pub fn pause(&self, screen: &str, paused: bool) {
+        if let Some(running) = self.running.lock().unwrap().get(screen) {
+            // SAFETY: a handle of a window that is gone only makes the call fail.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(running.window as *mut c_void)), PAUSE, WPARAM(paused as usize), LPARAM(0));
+            }
+        }
     }
 
     /// Takes the video away from one screen, which shows its old background again.
@@ -259,6 +271,10 @@ struct Player {
     loaded: bool,
     /// The video's first picture is on the desktop, and the app's window knows.
     shown: bool,
+    /// Held still for now.
+    paused: bool,
+    /// Windows could not play the file, so there is nothing to go on with.
+    failed: bool,
     /// When it was last made sure that the screen is still where it was.
     checked: Instant,
 }
@@ -325,7 +341,7 @@ impl Player {
         engine.SetMuted(true)?;
 
         let output = output_of(&screen);
-        Ok(Self { screen, window, engine, swap_chain, output, crop: WHOLE, loaded: false, shown: false, checked: Instant::now() })
+        Ok(Self { screen, window, engine, swap_chain, output, crop: WHOLE, loaded: false, shown: false, paused: false, failed: false, checked: Instant::now() })
     }
 
     /// Goes on until the window is closed, or the screen is no longer where it was.
@@ -342,12 +358,13 @@ impl Player {
                         }
                     }
                     PLAYER if message.hwnd == self.window => self.hear(message.wParam.0 as i32, tell),
+                    PAUSE if message.hwnd == self.window => self.pause(message.wParam.0 != 0),
                     _ => {
                         DispatchMessageW(&message);
                     }
                 }
             }
-            if !self.loaded {
+            if !self.loaded || self.paused {
                 let _ = WaitMessage();
                 continue;
             }
@@ -375,8 +392,24 @@ impl Player {
     unsafe fn open(&mut self, name: &[u16]) -> windows::core::Result<()> {
         self.loaded = false;
         self.shown = false;
+        self.failed = false;
         self.engine.SetSource(&BSTR::from_wide(name))?;
-        self.engine.Play()
+        self.engine.Play()?;
+        if self.paused {
+            // It still gets ready, and its first picture comes when it may go on.
+            self.engine.Pause()?;
+        }
+        Ok(())
+    }
+
+    unsafe fn pause(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
+        self.paused = paused;
+        if !self.failed {
+            let _ = if paused { self.engine.Pause() } else { self.engine.Play() };
+        }
     }
 
     unsafe fn hear(&mut self, event: i32, tell: Tell) {
@@ -396,6 +429,7 @@ impl Player {
     unsafe fn fail(&mut self, tell: Tell) {
         self.loaded = false;
         self.shown = false;
+        self.failed = true;
         let _ = self.engine.Pause(); // a file with only sound would go on
         let _ = ShowWindow(self.window, SW_HIDE);
         tell(Event::Failed);

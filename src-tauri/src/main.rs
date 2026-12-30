@@ -1,9 +1,26 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod wallpaper;
+mod watch;
 
+use pmm_common::settings::Settings;
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, Wry,
+};
 use tauri_plugin_dialog::DialogExt;
 use wallpaper::{Event, Screen, Wallpaper};
 
@@ -13,68 +30,331 @@ struct Failure {
     error: String,
 }
 
-/// What happened to the video of one screen.
-#[derive(Clone, Serialize)]
-struct News<'a> {
-    screen: &'a str,
-    state: &'static str,
+/// How far the video of a screen is.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    /// Not started yet, or its screen is not connected now.
+    Waiting,
+    Opening,
+    Playing,
+    /// Windows could not play the file.
+    Failed,
+    /// Taken away without being asked for. It is started again a few times.
+    Stopped,
+    /// The desktop could not be reached.
+    Blocked,
+}
+
+/// The video that was chosen for a screen.
+struct Video {
+    file: PathBuf,
+    stage: Stage,
+    /// How often it was started again since it last played.
+    tries: u8,
+}
+
+struct Shared {
+    wallpaper: Wallpaper,
+    settings: Settings,
+    /// The name of the settings folder and of the line that starts the app with Windows.
+    name: &'static str,
+    /// The chosen videos, by the `id` of their screen. They are kept in the settings file.
+    videos: Mutex<HashMap<String, Video>>,
+    /// Paused by hand, from the icon near the clock.
+    paused: AtomicBool,
+    /// What the watcher saw last.
+    seen: Mutex<watch::Seen>,
+    /// Held by the one that is putting the videos in line with all of the above.
+    syncing: Mutex<()>,
+    quitting: AtomicBool,
+    /// The menu line that says "Pause" or "Play".
+    pause_line: Mutex<Option<MenuItem<Wry>>>,
+}
+
+impl Shared {
+    /// Why the video of this screen is held still, if it is.
+    fn why_paused(&self, screen: &str) -> Option<&'static str> {
+        let seen = self.seen.lock().unwrap();
+        if self.paused.load(Ordering::Relaxed) {
+            Some("user")
+        } else if seen.away {
+            Some("away")
+        } else if seen.full_screen {
+            Some("fullscreen")
+        } else if seen.battery {
+            Some("battery")
+        } else if seen.covered.iter().any(|id| id == screen) {
+            Some("covered")
+        } else {
+            None
+        }
+    }
+
+    fn apply_pauses(&self) {
+        let screens: Vec<String> = self.videos.lock().unwrap().keys().cloned().collect();
+        for screen in screens {
+            self.wallpaper.pause(&screen, self.why_paused(&screen).is_some());
+        }
+    }
+
+    fn save(&self) {
+        let files: HashMap<String, String> =
+            self.videos.lock().unwrap().iter().map(|(screen, video)| (screen.clone(), video.file.to_string_lossy().into_owned())).collect();
+        let _ = self.settings.set("videos", &serde_json::to_string(&files).unwrap_or_default());
+    }
+
+    /// Takes the videos of the last time out of the settings file. `sync` starts them.
+    fn load(&self) {
+        let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let mut videos = self.videos.lock().unwrap();
+        for (screen, file) in files {
+            videos.insert(screen, Video { file: file.into(), stage: Stage::Waiting, tries: 0 });
+        }
+    }
+
+    /// Puts what plays in line with what was chosen, which screens are connected and what holds videos still.
+    /// The lock on the videos is never held while a video is started or taken away: those wait for the
+    /// video's own thread, which may be waiting for that lock to say what happened.
+    fn sync(&self, app: &AppHandle) {
+        let _one_at_a_time = self.syncing.lock().unwrap();
+        if self.quitting.load(Ordering::Relaxed) {
+            return;
+        }
+        let screens = wallpaper::screens();
+        let (mut start, mut take_away) = (Vec::new(), Vec::new());
+        for (id, video) in self.videos.lock().unwrap().iter_mut() {
+            match screens.iter().find(|screen| screen.id == *id) {
+                Some(screen) => {
+                    let again = video.stage == Stage::Stopped && video.tries < 3;
+                    if video.stage == Stage::Waiting || again {
+                        video.tries += u8::from(again);
+                        video.stage = Stage::Opening;
+                        start.push((screen.clone(), video.file.clone()));
+                    }
+                }
+                // Unplugged. The video comes back with the screen.
+                None if video.stage != Stage::Waiting => {
+                    video.stage = Stage::Waiting;
+                    take_away.push(id.clone());
+                }
+                None => {}
+            }
+        }
+        for screen in take_away {
+            self.wallpaper.reset(&screen);
+        }
+        for (screen, file) in start {
+            if self.wallpaper.play(&screen, &file).is_err() {
+                if let Some(video) = self.videos.lock().unwrap().get_mut(&screen.id) {
+                    video.stage = Stage::Blocked;
+                }
+            }
+        }
+        self.apply_pauses();
+        let _ = app.emit("changed", ());
+    }
+}
+
+/// One screen and what it shows, for the page.
+#[derive(Serialize)]
+struct Row {
+    #[serde(flatten)]
+    screen: Screen,
+    video: Option<Shown>,
+}
+
+#[derive(Serialize)]
+struct Shown {
+    name: String,
+    stage: &'static str,
+    paused: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Everything {
+    screens: Vec<Row>,
+    autostart: bool,
+}
+
+#[tauri::command]
+fn state(shared: State<Shared>) -> Everything {
+    let videos = shared.videos.lock().unwrap();
+    let screens = wallpaper::screens()
+        .into_iter()
+        .map(|screen| {
+            let video = videos.get(&screen.id).map(|video| Shown {
+                name: video.file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                stage: match video.stage {
+                    Stage::Waiting | Stage::Opening => "opening",
+                    Stage::Playing => "playing",
+                    Stage::Failed => "failed",
+                    Stage::Stopped => "stopped",
+                    Stage::Blocked => "blocked",
+                },
+                paused: shared.why_paused(&screen.id),
+            });
+            Row { screen, video }
+        })
+        .collect();
+    Everything { screens, autostart: autostart::is_on(shared.name) }
 }
 
 /// The kinds of video that Windows itself can play.
 const VIDEOS: [&str; 7] = ["mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm"];
 
-#[tauri::command]
-fn screens() -> Vec<Screen> {
-    wallpaper::screens()
-}
-
-/// Asks for a video and plays it behind the icons of one screen. Gives the file's name, or nothing when no file was chosen.
+/// Asks for a video and plays it behind the icons of one screen.
 #[tauri::command(async)]
-fn choose_video(screen: String, window: tauri::WebviewWindow, wallpaper: State<Wallpaper>) -> Result<Option<String>, Failure> {
-    let picked = window.app_handle().dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_file();
-    let Some(file) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
-    // Looked for only now, because a screen can be unplugged while the file is being chosen.
-    let screen = wallpaper::screens().into_iter().find(|s| s.id == screen);
-    let screen = screen.ok_or_else(|| Failure { error: "That screen is not connected any more.".into() })?;
-    wallpaper.play(&screen, &file).map_err(|_| Failure { error: "MMWallpaper could not reach the desktop.".into() })?;
-    Ok(file.file_name().map(|name| name.to_string_lossy().into_owned()))
+fn choose_video(screen: String, window: tauri::WebviewWindow, shared: State<Shared>) {
+    let app = window.app_handle();
+    let picked = app.dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_file();
+    let Some(file) = picked.and_then(|p| p.into_path().ok()) else { return };
+    shared.videos.lock().unwrap().insert(screen, Video { file, stage: Stage::Waiting, tries: 0 });
+    shared.save();
+    shared.sync(app);
 }
 
 /// Takes the video away from one screen, which shows its old background again.
 #[tauri::command(async)]
-fn reset(screen: String, wallpaper: State<Wallpaper>) {
-    wallpaper.reset(&screen);
+fn reset(screen: String, app: AppHandle, shared: State<Shared>) {
+    let _one_at_a_time = shared.syncing.lock().unwrap();
+    shared.videos.lock().unwrap().remove(&screen);
+    shared.wallpaper.reset(&screen);
+    shared.save();
+    let _ = app.emit("changed", ());
+}
+
+#[tauri::command(async)]
+fn set_autostart(on: bool, shared: State<Shared>) -> Result<(), Failure> {
+    autostart::set(shared.name, on).map_err(|_| Failure { error: "Windows did not let MMWallpaper change this.".into() })
+}
+
+/// Shows the app's window. It is made anew each time, so that it uses no memory while it is closed.
+fn open_window(app: &AppHandle) {
+    let app = app.clone();
+    // On a thread of its own, because making a window from inside an event can hang on Windows.
+    thread::spawn(move || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        } else if let Ok(maker) = WebviewWindowBuilder::from_config(&app, &app.config().app.windows[0]) {
+            let _ = maker.build();
+        }
+    });
+}
+
+/// The line "Pause" or "Play" in the menu of the icon near the clock.
+fn pause_or_play(app: &AppHandle) {
+    let shared = app.state::<Shared>();
+    let paused = !shared.paused.fetch_xor(true, Ordering::Relaxed);
+    if let Some(line) = shared.pause_line.lock().unwrap().as_ref() {
+        let _ = line.set_text(if paused { "Play" } else { "Pause" });
+    }
+    shared.apply_pauses();
+    let _ = app.emit("changed", ());
+}
+
+/// The icon near the clock. A click opens the window, a right click the menu.
+fn add_icon_near_clock(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open MMWallpaper", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "Pause", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &pause, &PredefinedMenuItem::separator(app)?, &quit])?;
+    *app.state::<Shared>().pause_line.lock().unwrap() = Some(pause);
+    let mut icon = TrayIconBuilder::with_id("main")
+        .tooltip("MMWallpaper")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => open_window(app),
+            "pause" => pause_or_play(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|icon, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                open_window(icon.app_handle());
+            }
+        });
+    if let Some(picture) = app.default_window_icon() {
+        icon = icon.icon(picture.clone());
+    }
+    icon.build(app)?;
+    Ok(())
 }
 
 fn main() {
-    tauri::Builder::default()
-        // A second MMWallpaper would put its videos over the first one's, so it only brings this window forward.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
+    // Windows starts the app this way when it was asked to: only the icon near the clock, no window.
+    let hidden = std::env::args().any(|arg| arg == autostart::HIDDEN);
+    let app = tauri::Builder::default()
+        // A second MMWallpaper would put its videos over the first one's, so it only opens this one's window.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| open_window(app)))
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            let page = app.handle().clone();
-            app.manage(Wallpaper::new(move |screen, event| {
-                let state = match event {
-                    Event::Playing => "playing",
-                    Event::Failed => "failed",
-                    Event::Stopped => "stopped",
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            // A copy made for testing keeps its settings apart from the installed app's.
+            let name = if app.config().identifier.ends_with(".test") { "MMWallpaper-Test" } else { "MMWallpaper" };
+            let events = handle.clone();
+            let wallpaper = Wallpaper::new(move |screen, event| {
+                let shared = events.state::<Shared>();
+                let stage = match event {
+                    Event::Playing => Stage::Playing,
+                    Event::Failed => Stage::Failed,
+                    Event::Stopped => Stage::Stopped,
                 };
-                let _ = page.emit("wallpaper", News { screen, state });
-            }));
+                if let Some(video) = shared.videos.lock().unwrap().get_mut(screen) {
+                    video.stage = stage;
+                    if stage == Stage::Playing {
+                        video.tries = 0;
+                    }
+                }
+                if stage == Stage::Stopped {
+                    // Explorer was started again, or the screen changed: wait until that has settled, then put the video back.
+                    let later = events.clone();
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_secs(2));
+                        later.state::<Shared>().sync(&later);
+                    });
+                }
+                let _ = events.emit("changed", ());
+            });
+            app.manage(Shared {
+                wallpaper,
+                settings: Settings::new(name),
+                name,
+                videos: Mutex::default(),
+                paused: AtomicBool::new(false),
+                seen: Mutex::default(),
+                syncing: Mutex::default(),
+                quitting: AtomicBool::new(false),
+                pause_line: Mutex::default(),
+            });
+            autostart::refresh(name);
+            add_icon_near_clock(&handle)?;
+            app.state::<Shared>().load();
+            // Its first report starts the videos of the last time.
+            let watcher = handle.clone();
+            watch::start(move |seen| {
+                let shared = watcher.state::<Shared>();
+                *shared.seen.lock().unwrap() = seen;
+                shared.sync(&watcher);
+            });
+            if !hidden {
+                open_window(&handle);
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![screens, choose_video, reset])
-        .on_window_event(|window, event| {
-            // The old backgrounds come back when the app is closed.
-            if let tauri::WindowEvent::Destroyed = event {
-                window.state::<Wallpaper>().stop();
-            }
-        })
-        .run(tauri::generate_context!())
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart])
+        .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
+    app.run(|app, event| match event {
+        // Closing the window leaves the videos playing. Only "Quit" ends the app.
+        RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        // The old backgrounds come back when the app ends.
+        RunEvent::Exit => {
+            let shared = app.state::<Shared>();
+            shared.quitting.store(true, Ordering::Relaxed);
+            shared.wallpaper.stop();
+        }
+        _ => {}
+    });
 }

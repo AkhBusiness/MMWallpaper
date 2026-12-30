@@ -5,7 +5,7 @@
   "build": { "frontendDist": "../src", "beforeDevCommand": "npm run ui", "beforeBuildCommand": "npm run ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "MMWallpaper", "width": 680, "height": 420, "minWidth": 520, "minHeight": 320 }],
+    "windows": [{ "create": false, "title": "MMWallpaper", "width": 680, "height": 480, "minWidth": 520, "minHeight": 360 }],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": {
