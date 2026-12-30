@@ -1,0 +1,6 @@
+node_modules/
+dist/
+target/
+src/common/
+src-tauri/gen/
+*.log

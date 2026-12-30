@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MMWallpaper",
+  "identifier": "app.mmwallpaper.desktop",
+  "build": { "frontendDist": "../src", "beforeDevCommand": "npm run ui", "beforeBuildCommand": "npm run ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "MMWallpaper", "width": 520, "height": 340, "minWidth": 420, "minHeight": 300 }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "nsis",
+    "publisher": "AkhBusiness",
+    "icon": ["../common/brand/MMWallpaper/MMWallpaper.ico", "../common/brand/MMWallpaper/PNG/MMWallpaper-256.png"],
+    "resources": { "../licenses/README.txt": "licenses/README.txt" },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "installerIcon": "../common/brand/MMWallpaper/MMWallpaper.ico", "uninstallerIcon": "../common/brand/MMWallpaper/MMWallpaper.ico", "installerHooks": "installer.nsh" }
+    }
+  }
+}

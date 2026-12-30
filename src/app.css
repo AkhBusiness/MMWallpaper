@@ -1,0 +1,7 @@
+:root {
+  --accent: light-dark(#A80B35, #FFAC82);
+  --on-accent: light-dark(#ffffff, #090D15);
+}
+h1 { margin-bottom: 20px; }
+#choose { margin-top: 20px; }
+#message { overflow-wrap: anywhere; }
