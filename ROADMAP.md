@@ -6,12 +6,12 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 
 | Version | What | Status |
 |---|---|---|
-| 0.0.1 | Choose one video, it plays behind the desktop icons on the main screen, in a loop, without sound. Closing the app brings the old background back. | Built, waiting for the owner's test |
-| 0.1.0 | Icon near the clock with pause, play and quit. The wallpaper is remembered. Switch: start with Windows. | Planned |
-| 0.2.0 | Pauses by itself: game or full-screen app, a maximized window, laptop on battery, screen off or locked | Planned |
-| 0.3.0 | Your wallpapers: a list with small pictures, add and remove, one click to use one | Planned |
-| 0.4.0 | How the video fills the screen: fill, fit, stretch. Sound: on, off, volume. Playback speed. | Planned |
-| 0.5.0 | Several screens: the same wallpaper on all, one per screen, or one stretched over all | Planned |
+| 0.0.1 | Choose one video, it plays behind the desktop icons on the main screen, in a loop, without sound. Closing the app brings the old background back. | Done |
+| 0.1.0 | Several screens: choose a video for each screen, see which video is on which screen, and "Reset old background" for a screen | Planned |
+| 0.2.0 | Icon near the clock with pause, play and quit. The wallpaper is remembered. Switch: start with Windows. | Planned |
+| 0.3.0 | Pauses by itself: game or full-screen app, a maximized window, laptop on battery, screen off or locked | Planned |
+| 0.4.0 | Your wallpapers: a list with small pictures, add and remove, one click to use one | Planned |
+| 0.5.0 | How the video fills the screen: fill, fit, stretch, or one video stretched over all screens. Sound: on, off, volume. Playback speed. | Planned |
 | 0.6.0 | Playlist: change the wallpaper after some minutes, at a time of day, or when a program opens; in order or random | Planned |
 | 0.7.0 | Rules for programs: when a chosen program is open or plays sound, pause, stop or mute | Planned |
 | 0.8.0 | Web pages as a background, from a file or a link. They react to the mouse. | Planned |
