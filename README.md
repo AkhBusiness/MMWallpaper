@@ -13,6 +13,7 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 - A video repeats. For each one you choose its size (fill the screen, show all of it, or stretch), its sound (off at first, with a volume) and its speed
 - One video can lie over all screens together, as one big picture
 - **Your wallpapers** keeps the videos you add or choose, each with a small picture. One click puts a video on a screen
+- A screen's video can **change by itself**: to the next of your wallpapers every few minutes (in order or random), at a time of day, or when a program opens
 - **Widgets** on top of the wallpaper, for each screen: a clock with the date, and sound bars that move with what the PC plays. You drag them to their place on a small picture of the screen. They also work on your normal background, without a video
 - **Reset old background** takes the video away from a screen
 - The videos go on when you close the window. The MMWallpaper icon near the clock opens the window again, and its menu has **Pause**, **Play** and **Quit**

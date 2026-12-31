@@ -26,6 +26,23 @@
     <ul id="tiles"></ul>
   </section>
 
+  <section>
+    <h2>Changes ahead</h2>
+    <p class="muted note">Put one of your wallpapers on a screen at a time of day, or when a program opens. For a change every few minutes, use "Change" on the screen above.</p>
+    <ul id="changes"></ul>
+    <form id="changeForm">
+      <select id="changeKind" aria-label="When">
+        <option value="time">At a time</option>
+        <option value="program">When a program opens</option>
+      </select>
+      <input id="changeTime" type="time" value="08:00" aria-label="Time">
+      <select id="changeProgram" aria-label="Program" hidden></select>
+      <select id="changeFile" aria-label="Wallpaper"></select>
+      <select id="changePlace" aria-label="Screen"></select>
+      <button class="primary">Add</button>
+    </form>
+  </section>
+
   <p class="muted hint">The videos go on playing when you close this window. To pause them or to quit, use the MMWallpaper icon near the clock.</p>
 </main>
 <footer>

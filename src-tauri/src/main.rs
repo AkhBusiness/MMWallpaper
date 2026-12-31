@@ -8,7 +8,7 @@ mod watch;
 mod widgets;
 
 use pmm_common::{settings::Settings, store::Store};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -17,7 +17,7 @@ use std::{
         Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -66,6 +66,26 @@ impl Video {
     }
 }
 
+/// How the video of a place changes by itself.
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Turns {
+    /// After how many minutes the next one of "Your wallpapers" comes. 0 is never.
+    minutes: u32,
+    random: bool,
+}
+
+/// A change of video that was asked for ahead: at a time of day, or when a program opens.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Change {
+    /// The time, as "08:30". One of this and `program` is there.
+    at: Option<String>,
+    /// The name of the program's file, in small letters.
+    program: Option<String>,
+    file: PathBuf,
+    place: String,
+}
+
 struct Shared {
     wallpaper: Wallpaper,
     settings: Settings,
@@ -76,6 +96,15 @@ struct Shared {
     videos: Mutex<HashMap<String, Video>>,
     /// How the video of each place is shown and heard. Kept in the settings file too.
     options: Mutex<HashMap<String, Options>>,
+    /// How the video of each place changes by itself, and the changes asked for ahead. Kept in the settings file.
+    turns: Mutex<HashMap<String, Turns>>,
+    changes: Mutex<Vec<Change>>,
+    /// When the video of each place was last chosen, by hand or not.
+    since: Mutex<HashMap<String, Instant>>,
+    /// The change by time that each place last followed, so that a video chosen by hand stays until the next time.
+    followed: Mutex<HashMap<String, String>>,
+    /// The programs of the changes that were open at the last look.
+    open_before: Mutex<Vec<String>>,
     /// "Your wallpapers": the videos that were added or chosen, oldest first. They are kept in a file of their own.
     library: Mutex<Vec<PathBuf>>,
     library_file: Store,
@@ -164,6 +193,9 @@ impl Shared {
         *self.library.lock().unwrap() = serde_json::from_value(self.library_file.load()).unwrap_or_default();
         *self.chosen.lock().unwrap() = self.settings.get("widgets").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.options.lock().unwrap() = self.settings.get("options").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.turns.lock().unwrap() = self.settings.get("turns").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.changes.lock().unwrap() = self.settings.get("changes").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        self.watch_programs();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut videos = self.videos.lock().unwrap();
         for (place, file) in files {
@@ -174,6 +206,7 @@ impl Shared {
     /// Chooses a video for a place. One video over all screens takes the place of all others, and a
     /// video for one screen ends a video that lay over all of them.
     fn choose(&self, place: String, file: PathBuf, app: &AppHandle) {
+        self.since.lock().unwrap().insert(place.clone(), Instant::now());
         let ended: Vec<String> = {
             let mut videos = self.videos.lock().unwrap();
             let ended: Vec<String> = videos.keys().filter(|other| (place == ALL) != (**other == ALL)).cloned().collect();
@@ -191,6 +224,86 @@ impl Shared {
         }
         self.save();
         self.sync(app);
+    }
+
+    /// Tells the watcher which programs matter.
+    fn watch_programs(&self) {
+        let mut programs: Vec<String> = self.changes.lock().unwrap().iter().filter_map(|change| change.program.clone()).collect();
+        programs.sort();
+        programs.dedup();
+        watch::look_for(programs, false);
+    }
+
+    /// The changes that come by themselves. Called every few seconds.
+    fn turn(&self, app: &AppHandle) {
+        if self.quitting.load(Ordering::Relaxed) {
+            return;
+        }
+        // After some minutes: the next of "Your wallpapers", or any other one.
+        let library: Vec<PathBuf> = self.library.lock().unwrap().iter().filter(|file| file.is_file()).cloned().collect();
+        let mut next = Vec::new();
+        if library.len() > 1 {
+            let turns = self.turns.lock().unwrap().clone();
+            let videos = self.videos.lock().unwrap();
+            let mut since = self.since.lock().unwrap();
+            for (place, video) in videos.iter() {
+                let Some(turn) = turns.get(place).filter(|turn| turn.minutes > 0) else { continue };
+                // Not while nobody sees it, or while the PC should be left alone: a new video is work.
+                if !matches!(self.why_paused(place), None | Some("user")) {
+                    continue;
+                }
+                if since.entry(place.clone()).or_insert_with(Instant::now).elapsed() < Duration::from_secs(turn.minutes as u64 * 60) {
+                    continue;
+                }
+                let now = library.iter().position(|file| *file == video.file);
+                let step = if turn.random { 1 + chance() % (library.len() - 1) } else { 1 };
+                next.push((place.clone(), library[now.map_or(0, |now| (now + step) % library.len())].clone()));
+            }
+        }
+        // At a time of day: each place follows the last change whose time has come. On the first look
+        // after the app started, that puts the right video for this time of day on the desktop.
+        let time = time_now();
+        let changes = self.changes.lock().unwrap().clone();
+        let timed: Vec<(&String, &Change)> = changes.iter().filter_map(|change| Some((change.at.as_ref()?, change))).collect();
+        {
+            let mut followed = self.followed.lock().unwrap();
+            let mut places: Vec<&String> = timed.iter().map(|(_, change)| &change.place).collect();
+            places.sort();
+            places.dedup();
+            for place in places {
+                let here = timed.iter().filter(|(_, change)| change.place == *place);
+                // The latest one that is not after now, or else the last of yesterday.
+                let due = here.clone().filter(|(at, _)| **at <= time).max_by_key(|(at, _)| *at).or_else(|| here.max_by_key(|(at, _)| *at));
+                if let Some((at, change)) = due {
+                    let mark = format!("{at} {}", change.file.display());
+                    if followed.get(place) != Some(&mark) {
+                        followed.insert(place.clone(), mark);
+                        next.push((place.clone(), change.file.clone()));
+                    }
+                }
+            }
+        }
+        for (place, file) in next {
+            if file.is_file() {
+                self.choose(place, file, app);
+            }
+        }
+    }
+
+    /// When a program has just opened, the changes that wait for it are made.
+    fn programs_opened(&self, open: &[String], app: &AppHandle) {
+        let new: Vec<String> = {
+            let mut before = self.open_before.lock().unwrap();
+            let new = open.iter().filter(|name| !before.contains(name)).cloned().collect();
+            *before = open.to_vec();
+            new
+        };
+        let changes: Vec<Change> = self.changes.lock().unwrap().iter().filter(|change| change.program.as_ref().is_some_and(|name| new.contains(name))).cloned().collect();
+        for change in changes {
+            if change.file.is_file() {
+                self.choose(change.place, change.file, app);
+            }
+        }
     }
 
     /// Puts what plays in line with what was chosen, which screens are connected and what holds videos still.
@@ -249,7 +362,17 @@ struct Row {
     /// The place whose video this screen shows, or would show: the screen itself, or `ALL`.
     place: String,
     options: Options,
+    turns: Turns,
     widgets: Vec<Widget>,
+}
+
+/// A change that was asked for ahead, for the page.
+#[derive(Serialize)]
+struct Planned {
+    at: Option<String>,
+    program: Option<String>,
+    name: String,
+    place: String,
 }
 
 /// One widget of a screen, for the page. The place and the size are parts of the screen, from 0 to 1.
@@ -286,6 +409,7 @@ struct Item {
 struct Everything {
     screens: Vec<Row>,
     library: Vec<Item>,
+    changes: Vec<Planned>,
     autostart: bool,
 }
 
@@ -298,6 +422,7 @@ fn state(shared: State<Shared>) -> Everything {
     let videos = shared.videos.lock().unwrap();
     let chosen = shared.chosen.lock().unwrap();
     let options = shared.options.lock().unwrap();
+    let turns = shared.turns.lock().unwrap();
     let screens = wallpaper::screens()
         .into_iter()
         .map(|screen| {
@@ -324,12 +449,15 @@ fn state(shared: State<Shared>) -> Everything {
                 })
                 .collect();
             let options = options.get(&place).copied().unwrap_or_default();
-            Row { screen, video, place, options, widgets }
+            let turns = turns.get(&place).copied().unwrap_or_default();
+            Row { screen, video, place, options, turns, widgets }
         })
         .collect();
     let library = shared.library.lock().unwrap();
     let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), missing: !file.is_file() }).collect();
-    Everything { screens, library, autostart: autostart::is_on(shared.name) }
+    let changes = shared.changes.lock().unwrap();
+    let changes = changes.iter().map(|change| Planned { at: change.at.clone(), program: change.program.clone(), name: name_of(&change.file), place: change.place.clone() }).collect();
+    Everything { screens, library, changes, autostart: autostart::is_on(shared.name) }
 }
 
 /// The kinds of video that Windows itself can play.
@@ -425,6 +553,75 @@ fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Opt
     }
 }
 
+/// Sets how the video of a place changes by itself.
+#[tauri::command(async)]
+fn set_turns(place: String, minutes: u32, random: bool, app: AppHandle, shared: State<Shared>) {
+    let mut turns = shared.turns.lock().unwrap();
+    turns.insert(place.clone(), Turns { minutes: minutes.min(24 * 60), random });
+    let _ = shared.settings.set("turns", &serde_json::to_string(&*turns).unwrap_or_default());
+    drop(turns);
+    // The minutes count from now.
+    shared.since.lock().unwrap().insert(place, Instant::now());
+    let _ = app.emit("changed", ());
+}
+
+/// Asks for a change ahead: at a time of day ("08:30") or when a program opens, one of "Your wallpapers" goes to a place.
+#[tauri::command(async)]
+fn add_change(at: Option<String>, program: Option<String>, file: String, place: String, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let file = PathBuf::from(file);
+    if !shared.library.lock().unwrap().contains(&file) {
+        return Err(Failure { error: NOT_IN_LIST.into() });
+    }
+    let is_time = |text: &String| {
+        let parts: Vec<&str> = text.split(':').collect();
+        text.len() == 5 && parts.len() == 2 && parts[0].parse::<u32>().is_ok_and(|hour| hour < 24) && parts[1].parse::<u32>().is_ok_and(|minute| minute < 60)
+    };
+    let program = program.map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty());
+    let at = at.filter(is_time);
+    if at.is_some() == program.is_some() {
+        return Err(Failure { error: "Choose a time or a program.".into() });
+    }
+    let mut changes = shared.changes.lock().unwrap();
+    changes.push(Change { at, program, file, place });
+    let _ = shared.settings.set("changes", &serde_json::to_string(&*changes).unwrap_or_default());
+    drop(changes);
+    shared.watch_programs();
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+
+/// Takes back a change that was asked for ahead. `number` counts them from 0, in the order they are shown.
+#[tauri::command(async)]
+fn remove_change(number: usize, app: AppHandle, shared: State<Shared>) {
+    let mut changes = shared.changes.lock().unwrap();
+    if number < changes.len() {
+        changes.remove(number);
+    }
+    let _ = shared.settings.set("changes", &serde_json::to_string(&*changes).unwrap_or_default());
+    drop(changes);
+    shared.watch_programs();
+    let _ = app.emit("changed", ());
+}
+
+/// The programs that have a window open now, to choose one from.
+#[tauri::command(async)]
+fn programs() -> Vec<String> {
+    watch::programs_with_windows()
+}
+
+/// The time of day now, as "08:30".
+fn time_now() -> String {
+    // SAFETY: only reads the clock.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:02}:{:02}", now.wHour, now.wMinute)
+}
+
+/// A number that is different each time, for "random".
+fn chance() -> usize {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish() as usize
+}
+
 #[tauri::command(async)]
 fn set_autostart(on: bool, shared: State<Shared>) -> Result<(), Failure> {
     autostart::set(shared.name, on).map_err(|_| Failure { error: "Windows did not let MMWallpaper change this.".into() })
@@ -513,6 +710,10 @@ fn main() {
             let handle = app.handle().clone();
             // A copy made for testing keeps its settings apart from the installed app's.
             let name = if app.config().identifier.ends_with(".test") { "MMWallpaper-Test" } else { "MMWallpaper" };
+            // A test copy can be told to play as if no window covered the desktop, to be tested on a PC that is in use.
+            if name != "MMWallpaper" && std::env::var_os("MMWALLPAPER_TEST").is_some_and(|what| what == "uncovered") {
+                watch::SEES_NO_WINDOWS.store(true, Ordering::Relaxed);
+            }
             let events = handle.clone();
             let wallpaper = Wallpaper::new(move |screen, event| {
                 let shared = events.state::<Shared>();
@@ -543,6 +744,11 @@ fn main() {
                 name,
                 videos: Mutex::default(),
                 options: Mutex::default(),
+                turns: Mutex::default(),
+                changes: Mutex::default(),
+                since: Mutex::default(),
+                followed: Mutex::default(),
+                open_before: Mutex::default(),
                 library: Mutex::default(),
                 library_file: Store::new(name, "wallpapers"),
                 pictures: std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name).join("pictures"),
@@ -561,15 +767,23 @@ fn main() {
             let watcher = handle.clone();
             watch::start(move |seen| {
                 let shared = watcher.state::<Shared>();
+                let open = seen.open.clone();
                 *shared.seen.lock().unwrap() = seen;
                 shared.sync(&watcher);
+                shared.programs_opened(&open, &watcher);
+            });
+            // The changes that come by themselves, by the clock.
+            let clock = handle.clone();
+            thread::spawn(move || loop {
+                thread::sleep(Duration::from_secs(5));
+                clock.state::<Shared>().turn(&clock);
             });
             if !hidden {
                 open_window(&handle);
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options])
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

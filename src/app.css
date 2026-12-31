@@ -21,6 +21,14 @@ section h2 { margin: 0; }
 .pick { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
 .options select { flex: none; height: 30px; padding: 0 8px; font-size: 13px; }
 .options input[type="range"] { flex: 0 0 110px; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); margin-inline-start: -8px; }
+.options > select { flex: none; margin-inline-start: -10px; }
+.note { margin-top: 6px; font-size: 13px; }
+#changes { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
+#changes li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+#changes li span { min-width: 0; overflow-wrap: anywhere; }
+#changes button, #changeForm button { flex: none; height: 30px; padding: 0 10px; font-size: 13px; }
+#changeForm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+#changeForm select, #changeForm input { flex: 1 1 130px; height: 30px; padding: 0 8px; font-size: 13px; }
 .widgets { grid-column: 1 / -1; margin-top: 8px; font-size: 13px; }
 .switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
 .stage { position: relative; width: min(100%, 420px); margin-top: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #090D15 center / cover no-repeat; }

@@ -49,6 +49,7 @@ function words(video, overAll) {
 
 const label = (screen) => `Screen ${screen.number}`
 
+const EVERY = [[0, 'never'], [1, 'every minute'], [5, 'every 5 minutes'], [10, 'every 10 minutes'], [15, 'every 15 minutes'], [30, 'every 30 minutes'], [60, 'every hour']]
 const FITS = [['fill', 'Fill the screen'], ['fit', 'Show all of it'], ['stretch', 'Stretch']]
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const WIDGETS = [['clock', 'Clock'], ['bars', 'Sound bars']]
@@ -157,8 +158,18 @@ function buildScreens(screens) {
     sizeLine.append(el('span', 'muted', 'Size'), fit)
     const speedLine = el('label', 'pick')
     speedLine.append(el('span', 'muted', 'Speed'), speed)
+    // The next of "Your wallpapers" by itself, after some minutes.
+    const every = el('select')
+    for (const [value, text] of EVERY) every.append(new Option(text, value))
+    const order = el('select')
+    order.append(new Option('in order', 'order'), new Option('random', 'random'))
+    const turn = () => api.setTurns(placeNow(), Number(every.value), order.value === 'random').then(refresh)
+    every.addEventListener('change', turn)
+    order.addEventListener('change', turn)
+    const turnLine = el('label', 'pick')
+    turnLine.append(el('span', 'muted', 'Change'), every)
     const options = el('div', 'options')
-    options.append(sizeLine, soundLine, volume, speedLine)
+    options.append(sizeLine, soundLine, volume, speedLine, turnLine, order)
 
     // The widgets: a switch for each, and a small picture of the screen on which they are dragged to their place.
     const switches = el('div', 'switches')
@@ -185,7 +196,7 @@ function buildScreens(screens) {
 
     const item = el('li')
     item.append(name, state, actions, options, widgets)
-    rows.set(screen.id, { state, choose, reset, stage, tip, parts, options, fit, sound, volume, speed })
+    rows.set(screen.id, { state, choose, reset, stage, tip, parts, options, fit, sound, volume, speed, every, order })
     return item
   }))
 
@@ -258,10 +269,13 @@ function update() {
     row.choose.disabled = busy.has(id)
     row.reset.disabled = busy.has(id) || !video
   }
-  for (const { id, video, widgets, options } of now.screens) {
+  for (const { id, video, widgets, options, turns } of now.screens) {
     const row = rows.get(id)
     // Only a screen with a video has something to set.
     row.options.hidden = !video
+    row.every.value = String(turns.minutes)
+    row.order.value = turns.random ? 'random' : 'order'
+    row.order.hidden = turns.minutes === 0
     row.fit.value = options.fit
     row.sound.checked = options.sound
     row.volume.disabled = !options.sound
@@ -315,19 +329,74 @@ async function refresh() {
   const { value, error } = await api.state()
   if (error) return say(error)
   now = value
-  const screens = JSON.stringify(value.screens.map(({ video, widgets, place, options, ...screen }) => screen))
+  const screens = JSON.stringify(value.screens.map(({ video, widgets, place, options, turns, ...screen }) => screen))
   if (screens !== madeScreens) {
     madeScreens = screens
     buildScreens(value.screens)
+    fill(changePlace, [...value.screens.map((screen) => [screen.id, label(screen)]), ...(value.screens.length > 1 ? [['*', 'All screens together']] : [])])
   }
   const library = JSON.stringify(value.library.map(({ file }) => file))
   if (library !== madeLibrary) {
     madeLibrary = library
     buildLibrary(value.library)
+    fill(changeFile, value.library.filter(({ missing }) => !missing).map(({ file, name }) => [file, name]))
   }
+  const changes = JSON.stringify(value.changes) + screens
+  if (changes !== madeChanges) {
+    madeChanges = changes
+    buildChanges(value.changes)
+  }
+  changeForm.querySelector('button').disabled = !changeFile.value || !changePlace.value
   autostart.checked = value.autostart
   update()
 }
+
+// The changes that were asked for ahead, and the form that adds one.
+const changeForm = document.getElementById('changeForm')
+const [changeKind, changeTime, changeProgram, changeFile, changePlace] = ['changeKind', 'changeTime', 'changeProgram', 'changeFile', 'changePlace'].map((id) => document.getElementById(id))
+let madeChanges = ''
+
+// Puts these choices into a list, and keeps the one that was chosen if it is still there.
+function fill(select, choices) {
+  const before = select.value
+  select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)))
+  if (choices.some(([value]) => value === before)) select.value = before
+}
+
+function placeName(place) {
+  if (place === '*') return 'all screens together'
+  const screen = now.screens.find(({ id }) => id === place)
+  return screen ? label(screen).toLowerCase() : 'a screen that is not connected now'
+}
+
+function buildChanges(changes) {
+  document.getElementById('changes').replaceChildren(...changes.map(({ at, program, name, place }, number) => {
+    const when = at ? `At ${at}` : `When ${program} opens`
+    const text = el('span', '', `${when}: ${name} on ${placeName(place)}`)
+    text.dir = 'auto'
+    const remove = el('button', '', 'Remove')
+    remove.addEventListener('click', () => act(null, () => api.removeChange(number)))
+    const item = el('li')
+    item.append(text, remove)
+    return item
+  }))
+}
+
+changeKind.addEventListener('change', async () => {
+  const byProgram = changeKind.value === 'program'
+  changeTime.hidden = byProgram
+  changeProgram.hidden = !byProgram
+  if (!byProgram) return
+  // The programs that have a window open now.
+  const { value } = await api.programs()
+  fill(changeProgram, (value ?? []).map((name) => [name, name]))
+})
+
+changeForm.addEventListener('submit', (e) => {
+  e.preventDefault()
+  const when = changeKind.value === 'program' ? { program: changeProgram.value } : { at: changeTime.value }
+  act(null, () => api.addChange({ ...when, file: changeFile.value, place: changePlace.value }))
+})
 
 autostart.addEventListener('change', async () => {
   const { error } = await api.setAutostart(autostart.checked)

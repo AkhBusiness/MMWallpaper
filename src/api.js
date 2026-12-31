@@ -17,6 +17,11 @@ window.api = {
   setWidget: (screen, kind, change, keep = true) => call('set_widget', { screen, kind, ...change, keep }),
   // `change` has one of `fit`, `sound`, `volume` and `speed`. `keep` is false while a slider is being moved.
   setOptions: (place, change, keep = true) => call('set_options', { place, ...change, keep }),
+  setTurns: (place, minutes, random) => call('set_turns', { place, minutes, random }),
+  // `change` has `at` ("08:30") or `program`, and `file` and `place`.
+  addChange: (change) => call('add_change', change),
+  removeChange: (number) => call('remove_change', { number }),
+  programs: () => call('programs'),
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
   onChanged: (fn) => window.__TAURI__.event.listen('changed', () => fn())
