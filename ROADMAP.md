@@ -11,7 +11,7 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.2.0 | Icon near the clock with pause, play and quit. The videos are remembered. Switch: start with Windows. Pauses by itself: game or full-screen app, a maximized window, laptop on battery, screen off or locked. | Done |
 | 0.3.0 | Your wallpapers: a list with small pictures, add and remove, one click to use one | Built, waiting for the owner's test |
 | 0.4.0 | Widgets on top of the wallpaper: a clock with the date, and sound bars that move with what the PC plays. Each one can be switched on or off for a screen and dragged to its place. More widgets *(to decide: song name, processor and memory, weather)* | Built, waiting for the owner's test |
-| 0.5.0 | How the video fills the screen: fill, fit, stretch, or one video stretched over all screens. Sound: on, off, volume. Playback speed. | Planned |
+| 0.5.0 | How the video fills the screen: fill, fit, stretch, or one video stretched over all screens. Sound: on, off, volume. Playback speed. | Built, waiting for the owner's test |
 | 0.6.0 | Playlist: change the wallpaper after some minutes, at a time of day, or when a program opens; in order or random | Planned |
 | 0.7.0 | Rules for programs: when a chosen program is open or plays sound, pause, stop or mute | Planned |
 | 0.8.0 | Web pages as a background, from a file or a link. They react to the mouse. | Planned |

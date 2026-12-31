@@ -26,7 +26,7 @@ use tauri::{
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, Wry,
 };
 use tauri_plugin_dialog::DialogExt;
-use wallpaper::{Event, Screen, Wallpaper};
+use wallpaper::{Event, Fit, Options, Screen, Wallpaper, ALL};
 use widgets::{Chosen, Kind, Layout, Widgets};
 
 /// An error, in words for the page.
@@ -56,6 +56,14 @@ struct Video {
     stage: Stage,
     /// How often it was started again since it last played.
     tries: u8,
+    /// The screens it was started on. When they change, it is started anew.
+    on: Vec<Screen>,
+}
+
+impl Video {
+    fn new(file: PathBuf) -> Self {
+        Self { file, stage: Stage::Waiting, tries: 0, on: Vec::new() }
+    }
 }
 
 struct Shared {
@@ -63,8 +71,11 @@ struct Shared {
     settings: Settings,
     /// The name of the settings folder and of the line that starts the app with Windows.
     name: &'static str,
-    /// The chosen videos, by the `id` of their screen. They are kept in the settings file.
+    /// The chosen videos, by their place: the `id` of a screen, or `ALL` for one video over all screens
+    /// together, which is then the only one. They are kept in the settings file.
     videos: Mutex<HashMap<String, Video>>,
+    /// How the video of each place is shown and heard. Kept in the settings file too.
+    options: Mutex<HashMap<String, Options>>,
     /// "Your wallpapers": the videos that were added or chosen, oldest first. They are kept in a file of their own.
     library: Mutex<Vec<PathBuf>>,
     library_file: Store,
@@ -85,9 +96,15 @@ struct Shared {
 }
 
 impl Shared {
-    /// Why the video of this screen is held still, if it is.
-    fn why_paused(&self, screen: &str) -> Option<&'static str> {
+    /// Why the video of this place is held still, if it is.
+    fn why_paused(&self, place: &str) -> Option<&'static str> {
         let seen = self.seen.lock().unwrap();
+        // A video over all screens goes on as long as one of them can be seen.
+        let covered = if place == ALL {
+            !seen.screens.is_empty() && seen.screens.iter().all(|screen| seen.covered.contains(&screen.id))
+        } else {
+            seen.covered.iter().any(|id| id == place)
+        };
         if self.paused.load(Ordering::Relaxed) {
             Some("user")
         } else if seen.away {
@@ -96,7 +113,7 @@ impl Shared {
             Some("fullscreen")
         } else if seen.battery {
             Some("battery")
-        } else if seen.covered.iter().any(|id| id == screen) {
+        } else if covered {
             Some("covered")
         } else {
             None
@@ -146,11 +163,34 @@ impl Shared {
     fn load(&self) {
         *self.library.lock().unwrap() = serde_json::from_value(self.library_file.load()).unwrap_or_default();
         *self.chosen.lock().unwrap() = self.settings.get("widgets").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.options.lock().unwrap() = self.settings.get("options").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut videos = self.videos.lock().unwrap();
-        for (screen, file) in files {
-            videos.insert(screen, Video { file: file.into(), stage: Stage::Waiting, tries: 0 });
+        for (place, file) in files {
+            videos.insert(place, Video::new(file.into()));
         }
+    }
+
+    /// Chooses a video for a place. One video over all screens takes the place of all others, and a
+    /// video for one screen ends a video that lay over all of them.
+    fn choose(&self, place: String, file: PathBuf, app: &AppHandle) {
+        let ended: Vec<String> = {
+            let mut videos = self.videos.lock().unwrap();
+            let ended: Vec<String> = videos.keys().filter(|other| (place == ALL) != (**other == ALL)).cloned().collect();
+            for other in &ended {
+                videos.remove(other);
+            }
+            videos.insert(place, Video::new(file));
+            ended
+        };
+        {
+            let _one_at_a_time = self.syncing.lock().unwrap();
+            for other in ended {
+                self.wallpaper.reset(&other);
+            }
+        }
+        self.save();
+        self.sync(app);
     }
 
     /// Puts what plays in line with what was chosen, which screens are connected and what holds videos still.
@@ -163,30 +203,33 @@ impl Shared {
         }
         let screens = wallpaper::screens();
         let (mut start, mut take_away) = (Vec::new(), Vec::new());
-        for (id, video) in self.videos.lock().unwrap().iter_mut() {
-            match screens.iter().find(|screen| screen.id == *id) {
-                Some(screen) => {
-                    let again = video.stage == Stage::Stopped && video.tries < 3;
-                    if video.stage == Stage::Waiting || again {
-                        video.tries += u8::from(again);
-                        video.stage = Stage::Opening;
-                        start.push((screen.clone(), video.file.clone()));
-                    }
-                }
+        for (place, video) in self.videos.lock().unwrap().iter_mut() {
+            let on: Vec<Screen> = screens.iter().filter(|screen| place == ALL || screen.id == *place).cloned().collect();
+            if on.is_empty() {
                 // Unplugged. The video comes back with the screen.
-                None if video.stage != Stage::Waiting => {
+                if video.stage != Stage::Waiting {
                     video.stage = Stage::Waiting;
-                    take_away.push(id.clone());
+                    take_away.push(place.clone());
                 }
-                None => {}
+                continue;
+            }
+            let again = video.stage == Stage::Stopped && video.tries < 3;
+            // A screen was added or changed while it played.
+            let moved = matches!(video.stage, Stage::Opening | Stage::Playing) && video.on != on;
+            if video.stage == Stage::Waiting || again || moved {
+                video.tries += u8::from(again);
+                video.stage = Stage::Opening;
+                video.on = on.clone();
+                start.push((place.clone(), on, video.file.clone()));
             }
         }
-        for screen in take_away {
-            self.wallpaper.reset(&screen);
+        for place in take_away {
+            self.wallpaper.reset(&place);
         }
-        for (screen, file) in start {
-            if self.wallpaper.play(&screen, &file).is_err() {
-                if let Some(video) = self.videos.lock().unwrap().get_mut(&screen.id) {
+        for (place, on, file) in start {
+            let options = self.options.lock().unwrap().get(&place).copied().unwrap_or_default();
+            if self.wallpaper.play(&place, &on, &file, options).is_err() {
+                if let Some(video) = self.videos.lock().unwrap().get_mut(&place) {
                     video.stage = Stage::Blocked;
                 }
             }
@@ -203,6 +246,9 @@ struct Row {
     #[serde(flatten)]
     screen: Screen,
     video: Option<Shown>,
+    /// The place whose video this screen shows, or would show: the screen itself, or `ALL`.
+    place: String,
+    options: Options,
     widgets: Vec<Widget>,
 }
 
@@ -251,10 +297,12 @@ fn name_of(file: &Path) -> String {
 fn state(shared: State<Shared>) -> Everything {
     let videos = shared.videos.lock().unwrap();
     let chosen = shared.chosen.lock().unwrap();
+    let options = shared.options.lock().unwrap();
     let screens = wallpaper::screens()
         .into_iter()
         .map(|screen| {
-            let video = videos.get(&screen.id).map(|video| Shown {
+            let place = if videos.contains_key(ALL) { ALL.to_string() } else { screen.id.clone() };
+            let video = videos.get(&place).map(|video| Shown {
                 file: video.file.to_string_lossy().into_owned(),
                 name: name_of(&video.file),
                 stage: match video.stage {
@@ -264,7 +312,7 @@ fn state(shared: State<Shared>) -> Everything {
                     Stage::Stopped => "stopped",
                     Stage::Blocked => "blocked",
                 },
-                paused: shared.why_paused(&screen.id),
+                paused: shared.why_paused(&place),
             });
             let mut these = chosen.get(&screen.id).copied().unwrap_or_default();
             let widgets = KINDS
@@ -275,7 +323,8 @@ fn state(shared: State<Shared>) -> Everything {
                     Widget { kind: name, on: place.on, x, y, width, height }
                 })
                 .collect();
-            Row { screen, video, widgets }
+            let options = options.get(&place).copied().unwrap_or_default();
+            Row { screen, video, place, options, widgets }
         })
         .collect();
     let library = shared.library.lock().unwrap();
@@ -293,9 +342,7 @@ fn choose_video(screen: String, window: tauri::WebviewWindow, shared: State<Shar
     let picked = app.dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_file();
     let Some(file) = picked.and_then(|p| p.into_path().ok()) else { return };
     shared.add_to_library([file.clone()]);
-    shared.videos.lock().unwrap().insert(screen, Video { file, stage: Stage::Waiting, tries: 0 });
-    shared.save();
-    shared.sync(app);
+    shared.choose(screen, file, app);
 }
 
 /// Asks for videos and adds them to "Your wallpapers".
@@ -321,16 +368,14 @@ fn remove_video(file: String, app: AppHandle, shared: State<Shared>) {
 
 const NOT_IN_LIST: &str = "That video is not in your list any more.";
 
-/// Plays one of "Your wallpapers" behind the icons of one screen.
+/// Plays one of "Your wallpapers" behind the icons of a place: one screen, or `ALL` of them together.
 #[tauri::command(async)]
 fn use_video(file: String, screen: String, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
     let file = PathBuf::from(file);
     if !shared.library.lock().unwrap().contains(&file) {
         return Err(Failure { error: NOT_IN_LIST.into() });
     }
-    shared.videos.lock().unwrap().insert(screen, Video { file, stage: Stage::Waiting, tries: 0 });
-    shared.save();
-    shared.sync(&app);
+    shared.choose(screen, file, &app);
     Ok(())
 }
 
@@ -344,14 +389,40 @@ fn picture(file: String, shared: State<Shared>) -> Result<Response, Failure> {
     thumbs::jpeg(&file, &shared.pictures).map(Response::new).ok_or_else(|| Failure { error: "Windows has no picture for this video.".into() })
 }
 
-/// Takes the video away from one screen, which shows its old background again.
+/// Takes the video away from one screen, which shows its old background again. A video that lies over
+/// all screens goes away from all of them.
 #[tauri::command(async)]
 fn reset(screen: String, app: AppHandle, shared: State<Shared>) {
     let _one_at_a_time = shared.syncing.lock().unwrap();
-    shared.videos.lock().unwrap().remove(&screen);
-    shared.wallpaper.reset(&screen);
+    let place = {
+        let mut videos = shared.videos.lock().unwrap();
+        let place = if videos.contains_key(ALL) { ALL.to_string() } else { screen };
+        videos.remove(&place);
+        place
+    };
+    shared.wallpaper.reset(&place);
     shared.save();
     let _ = app.emit("changed", ());
+}
+
+/// Changes how the video of a place is shown and heard. While a slider is being moved, `keep` is false:
+/// the video follows at once, and the settings file is only written when the slider is let go.
+#[tauri::command(async)]
+fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Option<f32>, speed: Option<f32>, keep: bool, app: AppHandle, shared: State<Shared>) {
+    let mut all = shared.options.lock().unwrap();
+    let options = all.entry(place.clone()).or_default();
+    options.fit = fit.unwrap_or(options.fit);
+    options.sound = sound.unwrap_or(options.sound);
+    options.volume = volume.filter(|v| v.is_finite()).map_or(options.volume, |v| v.clamp(0.0, 1.0));
+    options.speed = speed.filter(|v| v.is_finite()).map_or(options.speed, |v| v.clamp(0.25, 2.0));
+    let now = *options;
+    let text = serde_json::to_string(&*all).unwrap_or_default();
+    drop(all);
+    shared.wallpaper.set(&place, now);
+    if keep {
+        let _ = shared.settings.set("options", &text);
+        let _ = app.emit("changed", ());
+    }
 }
 
 #[tauri::command(async)]
@@ -471,6 +542,7 @@ fn main() {
                 settings: Settings::new(name),
                 name,
                 videos: Mutex::default(),
+                options: Mutex::default(),
                 library: Mutex::default(),
                 library_file: Store::new(name, "wallpapers"),
                 pictures: std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name).join("pictures"),
@@ -497,7 +569,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget])
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

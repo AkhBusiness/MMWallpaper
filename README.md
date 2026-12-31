@@ -10,7 +10,8 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 
 - You choose a video for a screen, and it plays behind the desktop icons
 - With several screens, each one can have its own video, and the list shows which video is on which screen
-- A video repeats, without sound, and fills its screen
+- A video repeats. For each one you choose its size (fill the screen, show all of it, or stretch), its sound (off at first, with a volume) and its speed
+- One video can lie over all screens together, as one big picture
 - **Your wallpapers** keeps the videos you add or choose, each with a small picture. One click puts a video on a screen
 - **Widgets** on top of the wallpaper, for each screen: a clock with the date, and sound bars that move with what the PC plays. You drag them to their place on a small picture of the screen. They also work on your normal background, without a video
 - **Reset old background** takes the video away from a screen

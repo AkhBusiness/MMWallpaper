@@ -35,19 +35,22 @@ const WHY = {
   covered: ': a window covers this screen'
 }
 
-function words(video) {
+function words(video, overAll) {
   if (!video) return ['Old background', 'muted']
   const { name, stage, paused } = video
   if (stage === 'failed') return [`Windows can't play ${name}. Try another video.`, 'error']
   if (stage === 'blocked') return ['MMWallpaper could not reach the desktop.', 'error']
   if (stage === 'stopped') return [`${name} stopped. Choose it again.`, 'error']
-  if (paused) return [`Paused ${name}${WHY[paused] ?? ''}`, '']
-  if (stage === 'playing') return [`Playing ${name}`, '']
-  return [`Opening ${name}…`, '']
+  const where = overAll ? ', over all screens together' : ''
+  if (paused) return [`Paused ${name}${where}${overAll && paused === 'covered' ? ': windows cover all screens' : WHY[paused] ?? ''}`, '']
+  if (stage === 'playing') return [`Playing ${name}${where}`, '']
+  return [`Opening ${name}${where}…`, '']
 }
 
 const label = (screen) => `Screen ${screen.number}`
 
+const FITS = [['fill', 'Fill the screen'], ['fit', 'Show all of it'], ['stretch', 'Stretch']]
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 const WIDGETS = [['clock', 'Clock'], ['bars', 'Sound bars']]
 // The widget that is being dragged now, as "screen/kind". What the app says about its place is not followed meanwhile.
 let dragged = null
@@ -131,6 +134,32 @@ function buildScreens(screens) {
     const actions = el('div', 'actions')
     actions.append(choose, reset)
 
+    // How the video is shown and heard. The place is asked for at each change: a video over all screens has one set of these for all of them.
+    const placeNow = () => now.screens.find(({ id }) => id === screen.id)?.place ?? screen.id
+    const change = (what, keep = true) => api.setOptions(placeNow(), what, keep).then(() => keep && refresh())
+    const fit = el('select')
+    for (const [value, text] of FITS) fit.append(new Option(text, value))
+    fit.addEventListener('change', () => change({ fit: fit.value }))
+    const sound = el('input')
+    sound.type = 'checkbox'
+    sound.addEventListener('change', () => change({ sound: sound.checked }))
+    const volume = el('input')
+    Object.assign(volume, { type: 'range', min: 0, max: 100, step: 1, title: 'Volume' })
+    volume.setAttribute('aria-label', 'Volume')
+    volume.addEventListener('input', () => change({ volume: volume.value / 100 }, false))
+    volume.addEventListener('change', () => change({ volume: volume.value / 100 }))
+    const speed = el('select')
+    for (const value of SPEEDS) speed.append(new Option(`${value}×`, value))
+    speed.addEventListener('change', () => change({ speed: Number(speed.value) }))
+    const soundLine = el('label', 'check')
+    soundLine.append(sound, el('span', '', 'Sound'))
+    const sizeLine = el('label', 'pick')
+    sizeLine.append(el('span', 'muted', 'Size'), fit)
+    const speedLine = el('label', 'pick')
+    speedLine.append(el('span', 'muted', 'Speed'), speed)
+    const options = el('div', 'options')
+    options.append(sizeLine, soundLine, volume, speedLine)
+
     // The widgets: a switch for each, and a small picture of the screen on which they are dragged to their place.
     const switches = el('div', 'switches')
     switches.append(el('span', 'muted', 'Widgets'))
@@ -155,19 +184,22 @@ function buildScreens(screens) {
     widgets.append(switches, stage, tip)
 
     const item = el('li')
-    item.append(name, state, actions, widgets)
-    rows.set(screen.id, { state, choose, reset, stage, tip, parts })
+    item.append(name, state, actions, options, widgets)
+    rows.set(screen.id, { state, choose, reset, stage, tip, parts, options, fit, sound, volume, speed })
     return item
   }))
 
   // The choice of screen for a click on a wallpaper. With one screen there is nothing to choose.
-  if (!screens.some((screen) => screen.id === target)) target = (screens.find((screen) => screen.main) ?? screens[0])?.id ?? null
+  if (screens.length < 2 && target === '*') target = null
   document.getElementById('target').hidden = screens.length < 2
-  targets.replaceChildren(...screens.map((screen) => {
-    const button = el('button', '', label(screen))
-    button.dataset.screen = screen.id
+  // "*" is the app's name for one video over all screens together.
+  const choices = [...screens.map((screen) => [screen.id, label(screen)]), ['*', 'All screens together']]
+  if (target !== '*' && !screens.some((screen) => screen.id === target)) target = (screens.find((screen) => screen.main) ?? screens[0])?.id ?? null
+  targets.replaceChildren(...choices.map(([id, text]) => {
+    const button = el('button', '', text)
+    button.dataset.screen = id
     button.addEventListener('click', () => {
-      target = screen.id
+      target = id
       update()
     })
     return button
@@ -218,16 +250,24 @@ async function fetchPictures() {
 
 // Puts the words, the buttons and the tiles in line with what is known.
 function update() {
-  for (const { id, video } of now.screens) {
+  for (const { id, video, place } of now.screens) {
     const row = rows.get(id)
-    const [text, kind] = words(video)
+    const [text, kind] = words(video, place === '*')
     row.state.textContent = text
     row.state.className = `state ${kind}`
     row.choose.disabled = busy.has(id)
     row.reset.disabled = busy.has(id) || !video
   }
-  for (const { id, video, widgets } of now.screens) {
+  for (const { id, video, widgets, options } of now.screens) {
     const row = rows.get(id)
+    // Only a screen with a video has something to set.
+    row.options.hidden = !video
+    row.fit.value = options.fit
+    row.sound.checked = options.sound
+    row.volume.disabled = !options.sound
+    // Not while it is being moved: the app's answer would pull it back a step.
+    if (document.activeElement !== row.volume) row.volume.value = Math.round(options.volume * 100)
+    row.speed.value = String(options.speed)
     for (const widget of widgets) {
       const { check, box } = row.parts.get(widget.kind)
       check.checked = widget.on
@@ -245,7 +285,8 @@ function update() {
   document.getElementById('empty').hidden = now.library.length > 0
   for (const { file, missing } of now.library) {
     const { tile, picture, where } = made.get(file)
-    const on = now.screens.filter(({ video }) => video && video.file === file).map(label)
+    const users = now.screens.filter(({ video }) => video && video.file === file)
+    const on = users.some(({ place }) => place === '*') ? ['all screens'] : users.map(label)
     tile.classList.toggle('used', on.length > 0)
     tile.classList.toggle('missing', missing)
     tile.disabled = missing || !target || busy.has(target)
@@ -274,7 +315,7 @@ async function refresh() {
   const { value, error } = await api.state()
   if (error) return say(error)
   now = value
-  const screens = JSON.stringify(value.screens.map(({ video, widgets, ...screen }) => screen))
+  const screens = JSON.stringify(value.screens.map(({ video, widgets, place, options, ...screen }) => screen))
   if (screens !== madeScreens) {
     madeScreens = screens
     buildScreens(value.screens)

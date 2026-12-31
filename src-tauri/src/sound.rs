@@ -11,7 +11,7 @@ use windows::{
         Foundation::E_FAIL,
         Media::Audio::{
             eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEXTENSIBLE,
+            AUDCLNT_STREAMFLAGS_LOOPBACK, Endpoints::IAudioEndpointVolume, WAVEFORMATEXTENSIBLE,
         },
         System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL},
     },
@@ -24,8 +24,9 @@ const LOOK: usize = 1024;
 /// The lowest and the highest tone that the bars show, in hertz.
 const TONES: (f32, f32) = (50.0, 16000.0);
 
-/// The height of each bar, from 0 to 1, for a piece of sound. `rate` is its samples per second.
-pub fn heights(sound: &[f32], rate: f32) -> [f32; BARS] {
+/// The height of each bar, from 0 to 1, for a piece of sound. `rate` is its samples per second, and
+/// `louder` is how many decibels the sound is to be counted louder than it is.
+pub fn heights(sound: &[f32], rate: f32, louder: f32) -> [f32; BARS] {
     let mut real = [0f32; LOOK];
     let mut other = [0f32; LOOK];
     // Faded in and out, so that the cut at both ends does not sound like a click.
@@ -45,7 +46,7 @@ pub fn heights(sound: &[f32], rate: f32) -> [f32; BARS] {
         let decibels = 20.0 * (loudest / (LOOK as f32 / 4.0) + 1e-7).log10();
         // Music has less in its high tones, so they get a little help to show at all.
         let help = 3.0 * (edge(bar).max(100.0) / 1000.0).log2();
-        *height = ((decibels + help + 60.0) / 60.0).clamp(0.0, 1.0);
+        *height = ((decibels + louder + help + 60.0) / 60.0).clamp(0.0, 1.0);
     }
     heights
 }
@@ -102,6 +103,10 @@ pub struct Listener {
     device: String,
     client: IAudioClient,
     capture: IAudioCaptureClient,
+    /// The device's volume knob, where the device lets it be read.
+    knob: Option<IAudioEndpointVolume>,
+    /// How many decibels the volume takes away from what is heard here.
+    turned_down: f32,
     samples: Samples,
     channels: usize,
     bytes: usize,
@@ -142,6 +147,8 @@ impl Listener {
             device: name,
             client,
             capture,
+            knob: device.Activate(CLSCTX_ALL, None).ok(),
+            turned_down: 0.0,
             samples: match (kind, bits) {
                 (3, 32) => Samples::Float,
                 (1, 16) => Samples::Whole16,
@@ -159,10 +166,13 @@ impl Listener {
     /// The heights of the bars for what was played since the last look. An error means that the device is
     /// gone or no longer the usual one, and that listening has to start again.
     pub unsafe fn look(&mut self) -> windows::core::Result<[f32; BARS]> {
-        self.looks += 1;
         if self.looks % 64 == 0 && usual_device(&self.devices)?.1 != self.device {
             return Err(E_FAIL.into());
         }
+        if self.looks % 16 == 0 {
+            self.turned_down = self.knob.as_ref().map_or(0.0, |knob| turned_down(knob));
+        }
+        self.looks += 1;
         let mut new = false;
         while self.capture.GetNextPacketSize()? > 0 {
             let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
@@ -196,8 +206,20 @@ impl Listener {
         if self.heard.len() < LOOK {
             return Ok([0.0; BARS]);
         }
-        Ok(heights(&self.heard, self.rate))
+        Ok(heights(&self.heard, self.rate, self.turned_down))
     }
+}
+
+/// How many decibels the PC's volume takes away from what is heard here. On most PCs the volume is
+/// turned down before the sound can be heard by this app, so the bars would shrink with the volume.
+/// Where the device turns it down itself, afterwards, nothing is taken away.
+unsafe fn turned_down(knob: &IAudioEndpointVolume) -> f32 {
+    const DEVICE_HAS_ITS_OWN_VOLUME: u32 = 1;
+    if knob.QueryHardwareSupport().is_ok_and(|can| can & DEVICE_HAS_ITS_OWN_VOLUME != 0) {
+        return 0.0;
+    }
+    // The volume is given in decibels below "full", so it is zero or less. Never more than 40 is made up for.
+    knob.GetMasterVolumeLevel().map_or(0.0, |level| (-level).clamp(0.0, 40.0))
 }
 
 impl Drop for Listener {
@@ -217,13 +239,16 @@ mod tests {
     fn a_tone_raises_its_own_bar() {
         let rate = 48000.0;
         let tone: Vec<f32> = (0..LOOK).map(|i| 0.5 * (2.0 * PI * 1000.0 * i as f32 / rate).sin()).collect();
-        let heights = heights(&tone, rate);
+        let heights = heights(&tone, rate, 0.0);
         let highest = (0..BARS).max_by(|a, b| heights[*a].total_cmp(&heights[*b])).unwrap();
         // 1000 hertz is a little over half of the way from 50 to 16000, counted the way the bars are.
         assert_eq!(highest, 20, "{heights:?}");
         assert!(heights[highest] > 0.85, "{heights:?}");
         assert!(heights[2] < 0.1 && heights[BARS - 2] < 0.1, "{heights:?}");
-        assert_eq!(super::heights(&[0.0; LOOK], rate), [0.0; BARS]);
+        assert_eq!(super::heights(&[0.0; LOOK], rate, 0.0), [0.0; BARS]);
+        // A tone that the volume has turned down by 20 decibels is counted as loud as it was.
+        let quiet: Vec<f32> = tone.iter().map(|sample| sample / 10.0).collect();
+        assert!((super::heights(&quiet, rate, 20.0)[highest] - heights[highest]).abs() < 0.01);
     }
 
     /// Not a check: listens to this PC for three seconds and prints the highest bar of each half second. Run it with `--ignored --nocapture`.
