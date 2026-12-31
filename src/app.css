@@ -2,63 +2,86 @@
   --accent: light-dark(#A80B35, #FFAC82);
   --on-accent: light-dark(#ffffff, #090D15);
 }
-h1 { margin-bottom: 20px; }
-section h2 { margin: 0; }
-.hint { margin-top: 20px; font-size: 13px; }
-#message { margin-top: 12px; color: var(--error); }
 
-#screens { list-style: none; margin: 20px 0 0; padding: 0; }
-#screens li { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); }
-#screens li:last-child { border-bottom: 1px solid var(--line); }
-.name { font-weight: 600; }
-.name span { font-weight: 400; }
-.state { grid-column: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
-.state.error { color: var(--error); }
-.actions { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.actions button, #addBtn, #targets button { height: 34px; padding: 0 12px; font-size: 13px; }
+/* The top: the name and the tabs. It stays while the page under it scrolls. */
+#top { display: flex; align-items: center; gap: 24px; padding: 14px 28px 0; border-bottom: 1px solid var(--line); }
+#top h1 { margin: 0 0 12px; font-size: 19px; }
+#tabs { display: flex; flex-wrap: wrap; gap: 2px; align-self: flex-end; }
+#tabs button { height: 40px; padding: 0 12px; border: 0; border-radius: 0; background: none; color: var(--muted); }
+#tabs button:hover { color: var(--text); }
+#tabs button[aria-selected="true"] { color: var(--text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+main { padding: 20px 28px 28px; }
+.page > section { margin-top: 28px; }
+.page > section:first-child { margin-top: 0; }
+h2 { margin: 0; }
+.small { font-size: 13px; }
+.head { margin-top: 22px; }
+#message { margin: 0 0 14px; color: var(--error); }
+/* Written so that they count no more than the shared look's own rules: the special buttons below (screens,
+   wallpapers, widgets) then need nothing to get out of their way. */
+:is(button, select, input):where(.page *) { font-size: 13px; }
+button:where(.page *) { height: 32px; padding: 0 12px; }
 
-.options { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 8px; font-size: 13px; }
+/* Wallpapers: the screens and the list on the left, what the chosen screen has on the right. */
+#board { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 24px; }
+#mode button { border-radius: 16px; }
+#mode button[aria-pressed="true"], .pills button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+#mapFrame { display: flex; justify-content: center; margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+#map { position: relative; width: 100%; }
+.screen { position: absolute; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 0; padding: 6px 8px; overflow: hidden; border: 2px solid var(--line); border-radius: 6px; background: #090D15 center / cover no-repeat; color: #ffffff; text-align: start; text-shadow: 0 1px 3px #000000; white-space: normal; }
+.screen .number { font-size: 15px; font-weight: 600; line-height: 1.2; }
+.screen .playing { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; opacity: .92; }
+.screen.chosen { border-color: var(--accent); }
+.screen.over, #map.over .screen { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+
+#panel { align-self: start; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+#panelState { margin-top: 8px; overflow-wrap: anywhere; }
+#panelState.error { color: var(--error); }
+#panelOptions { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+#panel select { flex: 1; min-width: 0; height: 30px; padding: 0 8px; }
+#panel input[type="range"] { width: 100%; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+#resetBtn { width: 100%; margin-top: 14px; }
 .pick { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
-.options select { flex: none; height: 30px; padding: 0 8px; font-size: 13px; }
-.options input[type="range"] { flex: 0 0 110px; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); margin-inline-start: -8px; }
-.options > select { flex: none; margin-inline-start: -10px; }
-.note { margin-top: 6px; font-size: 13px; }
-.plans { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
-.plans li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
-.plans li span { min-width: 0; overflow-wrap: anywhere; }
-.plans .now { color: var(--accent); font-weight: 600; }
-.plans button, .planForm button { flex: none; height: 30px; padding: 0 10px; font-size: 13px; }
-.planForm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.planForm select, .planForm input { flex: 1 1 130px; height: 30px; padding: 0 8px; font-size: 13px; }
-h3 { margin: 16px 0 0; font-size: 14px; font-weight: 600; }
-#icons .options { grid-column: auto; margin-top: 10px; }
-#icons input[type="range"] { flex: 0 0 180px; margin-inline-start: 0; }
-#iconsBack { height: 34px; padding: 0 12px; font-size: 13px; }
-.planForm input[type="text"] { flex: 2 1 200px; }
-.widgets { grid-column: 1 / -1; margin-top: 8px; font-size: 13px; }
-.switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
-.stage { position: relative; width: min(100%, 420px); margin-top: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #090D15 center / cover no-repeat; }
-.box { position: absolute; display: flex; align-items: center; justify-content: center; height: auto; padding: 0; overflow: hidden; border: 1px dashed #ffffff; border-radius: 4px; background: rgb(255 255 255 / .22); color: #ffffff; font-size: 11px; text-shadow: 0 1px 2px #000000; cursor: grab; touch-action: none; }
-.box.dragging { cursor: grabbing; background: rgb(255 255 255 / .4); }
-.tip { margin-top: 6px; font-size: 12px; }
+.pick > span:first-child { flex: 0 0 52px; }
 
-#target { margin-top: 12px; font-size: 13px; flex-wrap: wrap; }
-#targets button { border-radius: 17px; }
-#targets button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
-#empty { margin-top: 12px; }
-
-#tiles { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+#tiles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
 #tiles li { position: relative; min-width: 0; }
-.tile { display: block; width: 100%; height: auto; padding: 0; border: 0; background: none; text-align: start; white-space: normal; }
+.tile { display: block; width: 100%; height: auto; padding: 0; border: 0; background: none; text-align: start; white-space: normal; cursor: grab; touch-action: none; }
 .tile .picture { display: block; width: 100%; aspect-ratio: 16 / 9; border: 2px solid transparent; border-radius: 8px; background: var(--line) center / cover no-repeat; }
-.tile:hover:not(:disabled) .picture, .tile:focus-visible .picture { border-color: var(--accent); }
-.tile.used .picture { border-color: var(--accent); }
-.tile .title { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.tile:hover:not(:disabled) .picture, .tile:focus-visible .picture, .tile.used .picture { border-color: var(--accent); }
+.tile .title { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .where { display: block; min-height: 18px; font-size: 12px; color: var(--muted); }
 .tile.missing .where { color: var(--error); }
 .tile.missing .picture { opacity: .45; }
 .remove { position: absolute; top: 6px; inset-inline-end: 6px; width: 26px; height: 26px; padding: 0; border-radius: 13px; line-height: 1; font-size: 16px; opacity: 0; }
 #tiles li:hover .remove, .remove:focus-visible { opacity: 1; }
+/* The small copy of a video that follows the mouse while it is dragged. */
+.ghost { position: fixed; z-index: 10; width: 132px; aspect-ratio: 16 / 9; margin: -37px 0 0 -66px; border: 2px solid var(--accent); border-radius: 8px; background: var(--line) center / cover no-repeat; opacity: .9; pointer-events: none; }
+
+/* Widgets */
+.pills { margin-top: 14px; }
+.pills button { border-radius: 16px; }
+#switches { gap: 18px; margin-top: 14px; }
+#stage { position: relative; width: min(100%, 560px); margin-top: 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #090D15 center / cover no-repeat; }
+.box { position: absolute; display: flex; align-items: center; justify-content: center; padding: 0; overflow: hidden; border: 1px dashed #ffffff; border-radius: 4px; background: rgb(255 255 255 / .22); color: #ffffff; font-size: 11px; text-shadow: 0 1px 2px #000000; cursor: grab; touch-action: none; }
+.box.dragging { cursor: grabbing; background: rgb(255 255 255 / .4); }
+#stageTip { margin-top: 6px; }
+
+/* Lists of things that were set up, each with its buttons, and the form that adds one. */
+.plans { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
+.plans li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.plans li span { min-width: 0; overflow-wrap: anywhere; }
+.plans .now { color: var(--accent); font-weight: 600; }
+.planForm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.planForm button { flex: none; }
+.planForm select, .planForm input { flex: 1 1 130px; height: 32px; padding: 0 8px; }
+.planForm input[type="text"] { flex: 2 1 200px; }
+
+/* Desktop icons */
+.options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin-top: 14px; font-size: 13px; }
+.options input[type="range"] { flex: 0 0 200px; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+#iconsBack { flex: none; }
 
 .check { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
 .check input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--accent); }
+#tab-settings .small { margin-top: 6px; }

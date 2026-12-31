@@ -7,90 +7,135 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<header id="top">
+  <h1 class="row"><img src="common/icon.svg" alt="" width="28" height="28">MMWallpaper</h1>
+  <nav id="tabs" role="tablist" aria-label="Parts of MMWallpaper">
+    <button role="tab" data-tab="wallpapers">Wallpapers</button>
+    <button role="tab" data-tab="widgets">Widgets</button>
+    <button role="tab" data-tab="changes">Changes and rules</button>
+    <button role="tab" data-tab="icons">Desktop icons</button>
+    <button role="tab" data-tab="settings">Settings</button>
+  </nav>
+</header>
 <main>
-  <h1 class="row"><img src="common/icon.svg" alt="" width="32" height="32">MMWallpaper</h1>
-  <p class="muted">A video plays behind the desktop icons of its screen.</p>
-  <ul id="screens"></ul>
   <p id="message" class="error" role="status" hidden></p>
 
-  <section>
-    <div class="row between">
-      <h2>Your wallpapers</h2>
-      <button id="addBtn">Add videos</button>
+  <div id="tab-wallpapers" class="page" role="tabpanel">
+    <div id="board">
+      <div>
+        <div class="row between">
+          <p class="muted small" id="mapTip">Drag a video onto a screen, or click a screen and then a video.</p>
+          <div id="mode" class="row" role="group" aria-label="How the screens are used" hidden>
+            <button id="modeEach">One per screen</button>
+            <button id="modeAll">One over all screens</button>
+          </div>
+        </div>
+        <div id="mapFrame"><div id="map"></div></div>
+        <div class="row between head">
+          <h2>Your wallpapers</h2>
+          <button id="addBtn">Add videos</button>
+        </div>
+        <p id="empty" class="muted small">Add videos, or drop video files anywhere on this window. They are kept here.</p>
+        <ul id="tiles"></ul>
+      </div>
+      <aside id="panel" aria-label="The chosen screen">
+        <h2 id="panelTitle"></h2>
+        <p id="panelSize" class="muted small"></p>
+        <p id="panelState" class="small" dir="auto"></p>
+        <div id="panelOptions">
+          <label class="pick"><span class="muted">Size</span><select id="fit"></select></label>
+          <label class="check"><input id="sound" type="checkbox"> <span>Sound</span></label>
+          <input id="volume" type="range" min="0" max="100" step="1" title="Volume" aria-label="Volume">
+          <label class="pick"><span class="muted">Speed</span><select id="speed"></select></label>
+          <label class="pick"><span class="muted">Change</span><select id="every"></select></label>
+          <select id="order" aria-label="Which video comes next"><option value="order">in order</option><option value="random">random</option></select>
+        </div>
+        <button id="resetBtn">Reset old background</button>
+      </aside>
     </div>
-    <div id="target" class="row" hidden>
-      <span class="muted">A click puts the video on</span>
-      <div id="targets" class="row" role="group"></div>
-    </div>
-    <p id="empty" class="muted">Videos that you add or choose are kept here. Click one to use it.</p>
-    <ul id="tiles"></ul>
-  </section>
+  </div>
 
-  <section>
-    <h2>Changes ahead</h2>
-    <p class="muted note">Put one of your wallpapers on a screen at a time of day, or when a program opens. For a change every few minutes, use "Change" on the screen above.</p>
-    <ul id="changes" class="plans"></ul>
-    <form id="changeForm" class="planForm">
-      <select id="changeKind" aria-label="When">
-        <option value="time">At a time</option>
-        <option value="program">When a program opens</option>
-      </select>
-      <input id="changeTime" type="time" value="08:00" aria-label="Time">
-      <select id="changeProgram" aria-label="Program" hidden></select>
-      <select id="changeFile" aria-label="Wallpaper"></select>
-      <select id="changePlace" aria-label="Screen"></select>
-      <button class="primary">Add</button>
-    </form>
-  </section>
+  <div id="tab-widgets" class="page" role="tabpanel" hidden>
+    <p class="muted small">Widgets lie on top of the wallpaper, under the desktop icons. They also show on your normal background.</p>
+    <div id="widgetScreens" class="row pills" role="group" aria-label="Screen"></div>
+    <div id="switches" class="row"></div>
+    <div id="stage"></div>
+    <p id="stageTip" class="muted small">Drag a widget to its place on the screen.</p>
+  </div>
 
-  <section>
-    <h2>Rules for programs</h2>
-    <p class="muted note">While a program is open, or while it plays sound, the videos can pause, stop or go silent. Games and other full-screen programs pause them already. Open the program first, then choose it here.</p>
-    <ul id="rules" class="plans"></ul>
-    <form id="ruleForm" class="planForm">
-      <select id="ruleProgram" aria-label="Program"></select>
-      <select id="ruleWhen" aria-label="When">
-        <option value="open">is open</option>
-        <option value="sound">plays sound</option>
-      </select>
-      <select id="ruleAction" aria-label="What the videos do">
-        <option value="pause">pause the videos</option>
-        <option value="stop">stop the videos</option>
-        <option value="mute">make the videos silent</option>
-      </select>
-      <button class="primary">Add</button>
-    </form>
-  </section>
+  <div id="tab-changes" class="page" role="tabpanel" hidden>
+    <section>
+      <h2>Changes ahead</h2>
+      <p class="muted small">Put one of your wallpapers on a screen at a time of day, or when a program opens. For a change every few minutes, use "Change" on the Wallpapers tab.</p>
+      <ul id="changes" class="plans"></ul>
+      <form id="changeForm" class="planForm">
+        <select id="changeKind" aria-label="When">
+          <option value="time">At a time</option>
+          <option value="program">When a program opens</option>
+        </select>
+        <input id="changeTime" type="time" value="08:00" aria-label="Time">
+        <select id="changeProgram" aria-label="Program" hidden></select>
+        <select id="changeFile" aria-label="Wallpaper"></select>
+        <select id="changePlace" aria-label="Screen"></select>
+        <button class="primary">Add</button>
+      </form>
+    </section>
+    <section>
+      <h2>Rules for programs</h2>
+      <p class="muted small">While a program is open, or while it plays sound, the videos can pause, stop or go silent. Games and other full-screen programs pause them already. Open the program first, then choose it here.</p>
+      <ul id="rules" class="plans"></ul>
+      <form id="ruleForm" class="planForm">
+        <select id="ruleProgram" aria-label="Program"></select>
+        <select id="ruleWhen" aria-label="When">
+          <option value="open">is open</option>
+          <option value="sound">plays sound</option>
+        </select>
+        <select id="ruleAction" aria-label="What the videos do">
+          <option value="pause">pause the videos</option>
+          <option value="stop">stop the videos</option>
+          <option value="mute">make the videos silent</option>
+        </select>
+        <button class="primary">Add</button>
+      </form>
+    </section>
+  </div>
 
-  <section id="icons">
+  <div id="tab-icons" class="page" role="tabpanel" hidden>
     <div class="row between">
-      <h2>Desktop icons</h2>
+      <p class="muted small">These are Windows' own icons on your desktop. Before its first change, MMWallpaper keeps how they are, so that "Put everything back" can undo all of it.</p>
       <button id="iconsBack" disabled>Put everything back</button>
     </div>
-    <p class="muted note">These are Windows' own icons on your desktop. Before its first change, MMWallpaper keeps how they are, so that "Put everything back" can undo all of it.</p>
     <div class="options">
       <label class="pick"><span class="muted">Size</span><input id="iconSize" type="range" min="24" max="160" step="4" aria-label="Icon size"><span id="iconSizeText" class="muted"></span></label>
       <label class="check"><input id="iconsHidden" type="checkbox"> <span>Hide the icons</span></label>
     </div>
-    <h3>Arrangements</h3>
-    <p class="muted note">Put your icons where you like them on the desktop, then save that here. One click puts them back there later.</p>
-    <ul id="arrangements" class="plans"></ul>
-    <form id="arrangeForm" class="planForm">
-      <input id="arrangeName" type="text" maxlength="40" placeholder="A name, such as Work" aria-label="Name of the arrangement" dir="auto">
-      <button class="primary">Save where the icons are now</button>
-    </form>
-    <h3>Picture of a shortcut</h3>
-    <div class="planForm">
-      <select id="shortcut" aria-label="Shortcut"></select>
-      <button id="shortcutBtn">Choose a picture</button>
-    </div>
-  </section>
+    <section>
+      <h2>Arrangements</h2>
+      <p class="muted small">Put your icons where you like them on the desktop, then save that here. One click puts them back there later.</p>
+      <ul id="arrangements" class="plans"></ul>
+      <form id="arrangeForm" class="planForm">
+        <input id="arrangeName" type="text" maxlength="40" placeholder="A name, such as Work" aria-label="Name of the arrangement" dir="auto">
+        <button class="primary">Save where the icons are now</button>
+      </form>
+    </section>
+    <section>
+      <h2>Picture of a shortcut</h2>
+      <div class="planForm">
+        <select id="shortcut" aria-label="Shortcut"></select>
+        <button id="shortcutBtn">Choose a picture</button>
+      </div>
+    </section>
+  </div>
 
-  <p class="muted hint">The videos go on playing when you close this window. To pause them or to quit, use the MMWallpaper icon near the clock.</p>
+  <div id="tab-settings" class="page" role="tabpanel" hidden>
+    <label class="check"><input id="autostart" type="checkbox"> <span>Start MMWallpaper with Windows</span></label>
+    <p class="muted small">It then starts with only its icon near the clock, without this window.</p>
+    <section>
+      <h2>Closing this window</h2>
+      <p class="muted small">The videos and widgets go on when you close this window. To pause the videos or to quit, right-click the MMWallpaper icon near the clock. It may be under the small arrow there.</p>
+    </section>
+  </div>
 </main>
-<footer>
-  <label class="check"><input id="autostart" type="checkbox"> <span>Start MMWallpaper with Windows</span></label>
-</footer>
 <script src="api.js"></script>
 <script src="renderer.js"></script>
 </body>

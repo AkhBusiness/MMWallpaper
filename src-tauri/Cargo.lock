@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "mmwallpaper"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pmm-common",
  "serde",

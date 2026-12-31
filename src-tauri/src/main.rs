@@ -566,14 +566,23 @@ fn state(shared: State<Shared>) -> Everything {
 /// The kinds of video that Windows itself can play.
 const VIDEOS: [&str; 7] = ["mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm"];
 
-/// Asks for a video and plays it behind the icons of one screen.
+/// Takes files that were dropped on the window: the videos among them are added to "Your wallpapers",
+/// and when they were dropped on a place, the first one plays there.
 #[tauri::command(async)]
-fn choose_video(screen: String, window: tauri::WebviewWindow, shared: State<Shared>) {
-    let app = window.app_handle();
-    let picked = app.dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_file();
-    let Some(file) = picked.and_then(|p| p.into_path().ok()) else { return };
-    shared.add_to_library([file.clone()]);
-    shared.choose(screen, file, app);
+fn drop_videos(files: Vec<String>, place: Option<String>, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let is_video = |file: &PathBuf| file.is_file() && file.extension().is_some_and(|kind| VIDEOS.iter().any(|video| kind.eq_ignore_ascii_case(video)));
+    let videos: Vec<PathBuf> = files.into_iter().map(PathBuf::from).filter(is_video).collect();
+    let Some(first) = videos.first().cloned() else {
+        return Err(Failure { error: "None of these files is a video that MMWallpaper can play.".into() });
+    };
+    shared.add_to_library(videos);
+    match place {
+        Some(place) => shared.choose(place, first, &app),
+        None => {
+            let _ = app.emit("changed", ());
+        }
+    }
+    Ok(())
 }
 
 /// Asks for videos and adds them to "Your wallpapers".
@@ -1074,7 +1083,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

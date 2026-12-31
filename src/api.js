@@ -1,5 +1,6 @@
 // The page's only way to reach the app. Every call gives { value } or { error }.
 const { invoke } = window.__TAURI__.core
+const { listen } = window.__TAURI__.event
 const call = (name, args) => invoke(name, args).then(
   (value) => ({ value }),
   (e) => (e && e.error ? e : { error: String(e) })
@@ -7,12 +8,14 @@ const call = (name, args) => invoke(name, args).then(
 
 window.api = {
   state: () => call('state'),
-  chooseVideo: (screen) => call('choose_video', { screen }),
+  // A place is the id of a screen, or "*" for all screens together.
   reset: (screen) => call('reset', { screen }),
   setAutostart: (on) => call('set_autostart', { on }),
   addVideos: () => call('add_videos'),
   removeVideo: (file) => call('remove_video', { file }),
-  useVideo: (file, screen) => call('use_video', { file, screen }),
+  useVideo: (file, place) => call('use_video', { file, screen: place }),
+  // Files that were dropped on the window. With a place, the first video plays there.
+  dropVideos: (files, place) => call('drop_videos', { files, place }),
   // `change` has `on`, or `x` and `y`. `keep` is false while a widget is being dragged.
   setWidget: (screen, kind, change, keep = true) => call('set_widget', { screen, kind, ...change, keep }),
   // `change` has one of `fit`, `sound`, `volume` and `speed`. `keep` is false while a slider is being moved.
@@ -36,5 +39,12 @@ window.api = {
   shortcutPicture: (shortcut) => call('shortcut_picture', { shortcut }),
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
-  onChanged: (fn) => window.__TAURI__.event.listen('changed', () => fn())
+  onChanged: (fn) => listen('changed', () => fn()),
+  // Files from Explorer that are held over the window, or let go there. `at` is where, in the page's own measure.
+  onFilesOver: (fn) => {
+    const at = ({ x, y }) => ({ x: x / devicePixelRatio, y: y / devicePixelRatio })
+    listen('tauri://drag-over', (e) => fn('over', at(e.payload.position)))
+    listen('tauri://drag-leave', () => fn('leave'))
+    listen('tauri://drag-drop', (e) => fn('drop', at(e.payload.position), e.payload.paths))
+  }
 }
