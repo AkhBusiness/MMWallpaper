@@ -13,6 +13,8 @@ window.api = {
   addVideos: () => call('add_videos'),
   removeVideo: (file) => call('remove_video', { file }),
   useVideo: (file, screen) => call('use_video', { file, screen }),
+  // `change` has `on`, or `x` and `y`. `keep` is false while a widget is being dragged.
+  setWidget: (screen, kind, change, keep = true) => call('set_widget', { screen, kind, ...change, keep }),
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
   onChanged: (fn) => window.__TAURI__.event.listen('changed', () => fn())

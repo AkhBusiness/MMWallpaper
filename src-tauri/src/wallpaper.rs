@@ -505,8 +505,9 @@ unsafe fn output_of(screen: &Screen) -> Option<IDXGIOutput> {
     })
 }
 
-/// Makes the window for the video on this screen, between the desktop's background and its icons.
-unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
+/// Where a window must be to show between the desktop's background and its icons: the window to put it
+/// in and, when the icons are in that same window, the icons, so that it can go right under them.
+pub unsafe fn desktop() -> windows::core::Result<(HWND, Option<HWND>)> {
     let desktop = FindWindowW(w!("Progman"), None)?;
     // Asks the desktop to put its background into a window of its own, called WorkerW.
     let _ = SendMessageTimeoutW(desktop, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
@@ -514,9 +515,16 @@ unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
     // Since Windows 11 24H2 the icons and the background are both inside the desktop window, and the
     // video goes between them. Before that the background is a window beside it, and the video goes into it.
     let icons = FindWindowExW(Some(desktop), None, w!("SHELLDLL_DefView"), None).ok();
-    let inside = icons.is_some() && FindWindowExW(Some(desktop), None, w!("WorkerW"), None).is_ok();
-    let parent = if inside { desktop } else { background_beside().ok_or_else(windows::core::Error::empty)? };
+    if icons.is_some() && FindWindowExW(Some(desktop), None, w!("WorkerW"), None).is_ok() {
+        Ok((desktop, icons))
+    } else {
+        Ok((background_beside().ok_or_else(windows::core::Error::empty)?, None))
+    }
+}
 
+/// Makes the window for the video on this screen, between the desktop's background and its icons.
+unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
+    let (parent, icons) = desktop()?;
     let class = w!("MMWallpaper.Video");
     let module = GetModuleHandleW(None)?;
     let _ = RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: module.into(), lpszClassName: class, ..Default::default() });
@@ -525,7 +533,8 @@ unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
     MapWindowPoints(None, Some(parent), &mut corner);
     let (x, y) = (corner[0].x, corner[0].y);
     let window = CreateWindowExW(WS_EX_NOACTIVATE, class, w!(""), WS_CHILD, x, y, screen.width, screen.height, Some(parent), None, Some(module.into()), None)?;
-    if inside {
+    if icons.is_some() {
+        // Right under the icons. The widgets put themselves over it again.
         let _ = SetWindowPos(window, icons, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
     Ok(window)

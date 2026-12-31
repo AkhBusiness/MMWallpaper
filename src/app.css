@@ -17,6 +17,13 @@ section h2 { margin: 0; }
 .actions { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .actions button, #addBtn, #targets button { height: 34px; padding: 0 12px; font-size: 13px; }
 
+.widgets { grid-column: 1 / -1; margin-top: 8px; font-size: 13px; }
+.switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.stage { position: relative; width: min(100%, 420px); margin-top: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #090D15 center / cover no-repeat; }
+.box { position: absolute; display: flex; align-items: center; justify-content: center; height: auto; padding: 0; overflow: hidden; border: 1px dashed #ffffff; border-radius: 4px; background: rgb(255 255 255 / .22); color: #ffffff; font-size: 11px; text-shadow: 0 1px 2px #000000; cursor: grab; touch-action: none; }
+.box.dragging { cursor: grabbing; background: rgb(255 255 255 / .4); }
+.tip { margin-top: 6px; font-size: 12px; }
+
 #target { margin-top: 12px; font-size: 13px; flex-wrap: wrap; }
 #targets button { border-radius: 17px; }
 #targets button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }

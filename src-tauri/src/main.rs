@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod sound;
 mod thumbs;
 mod wallpaper;
 mod watch;
+mod widgets;
 
 use pmm_common::{settings::Settings, store::Store};
 use serde::Serialize;
@@ -25,6 +27,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 use wallpaper::{Event, Screen, Wallpaper};
+use widgets::{Chosen, Kind, Layout, Widgets};
 
 /// An error, in words for the page.
 #[derive(Serialize)]
@@ -67,6 +70,9 @@ struct Shared {
     library_file: Store,
     /// The folder of their small pictures.
     pictures: PathBuf,
+    widgets: Widgets,
+    /// The widgets that were chosen for each screen, by the screen's `id`. They are kept in the settings file.
+    chosen: Mutex<HashMap<String, Chosen>>,
     /// Paused by hand, from the icon near the clock.
     paused: AtomicBool,
     /// What the watcher saw last.
@@ -104,6 +110,21 @@ impl Shared {
         }
     }
 
+    /// Shows the widgets as they were chosen, on the screens that are connected now.
+    fn show_widgets(&self) {
+        let chosen = self.chosen.lock().unwrap().clone();
+        let layouts = wallpaper::screens()
+            .into_iter()
+            .map(|screen| Layout {
+                chosen: chosen.get(&screen.id).copied().unwrap_or_default(),
+                // "Pause" in the menu is about the videos. All the rest that holds a video still lets the bars rest too.
+                live: matches!(self.why_paused(&screen.id), None | Some("user")),
+                screen,
+            })
+            .collect();
+        self.widgets.show(layouts);
+    }
+
     fn save(&self) {
         let files: HashMap<String, String> =
             self.videos.lock().unwrap().iter().map(|(screen, video)| (screen.clone(), video.file.to_string_lossy().into_owned())).collect();
@@ -124,6 +145,7 @@ impl Shared {
     /// Takes the videos of the last time out of the settings file. `sync` starts them.
     fn load(&self) {
         *self.library.lock().unwrap() = serde_json::from_value(self.library_file.load()).unwrap_or_default();
+        *self.chosen.lock().unwrap() = self.settings.get("widgets").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut videos = self.videos.lock().unwrap();
         for (screen, file) in files {
@@ -170,6 +192,7 @@ impl Shared {
             }
         }
         self.apply_pauses();
+        self.show_widgets();
         let _ = app.emit("changed", ());
     }
 }
@@ -180,7 +203,21 @@ struct Row {
     #[serde(flatten)]
     screen: Screen,
     video: Option<Shown>,
+    widgets: Vec<Widget>,
 }
+
+/// One widget of a screen, for the page. The place and the size are parts of the screen, from 0 to 1.
+#[derive(Serialize)]
+struct Widget {
+    kind: &'static str,
+    on: bool,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+const KINDS: [(&str, Kind); 2] = [("clock", Kind::Clock), ("bars", Kind::Bars)];
 
 #[derive(Serialize)]
 struct Shown {
@@ -213,6 +250,7 @@ fn name_of(file: &Path) -> String {
 #[tauri::command]
 fn state(shared: State<Shared>) -> Everything {
     let videos = shared.videos.lock().unwrap();
+    let chosen = shared.chosen.lock().unwrap();
     let screens = wallpaper::screens()
         .into_iter()
         .map(|screen| {
@@ -228,7 +266,16 @@ fn state(shared: State<Shared>) -> Everything {
                 },
                 paused: shared.why_paused(&screen.id),
             });
-            Row { screen, video }
+            let mut these = chosen.get(&screen.id).copied().unwrap_or_default();
+            let widgets = KINDS
+                .iter()
+                .map(|(name, kind)| {
+                    let place = *these.of(*kind);
+                    let [x, y, width, height] = widgets::shape(*kind, place, &screen);
+                    Widget { kind: name, on: place.on, x, y, width, height }
+                })
+                .collect();
+            Row { screen, video, widgets }
         })
         .collect();
     let library = shared.library.lock().unwrap();
@@ -310,6 +357,24 @@ fn reset(screen: String, app: AppHandle, shared: State<Shared>) {
 #[tauri::command(async)]
 fn set_autostart(on: bool, shared: State<Shared>) -> Result<(), Failure> {
     autostart::set(shared.name, on).map_err(|_| Failure { error: "Windows did not let MMWallpaper change this.".into() })
+}
+
+/// Switches a widget of a screen on or off, or moves it. While it is being dragged, `keep` is false:
+/// the widget follows at once, and the settings file is only written when it is let go.
+#[tauri::command(async)]
+fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y: Option<f32>, keep: bool, app: AppHandle, shared: State<Shared>) {
+    let Some((_, kind)) = KINDS.iter().find(|(name, _)| *name == kind) else { return };
+    let part = |value: Option<f32>, now: f32| value.filter(|v| v.is_finite()).map_or(now, |v| v.clamp(0.0, 1.0));
+    let mut chosen = shared.chosen.lock().unwrap();
+    let place = chosen.entry(screen).or_default().of(*kind);
+    *place = widgets::Place { on: on.unwrap_or(place.on), x: part(x, place.x), y: part(y, place.y) };
+    let text = serde_json::to_string(&*chosen).unwrap_or_default();
+    drop(chosen);
+    shared.show_widgets();
+    if keep {
+        let _ = shared.settings.set("widgets", &text);
+        let _ = app.emit("changed", ());
+    }
 }
 
 /// Shows the app's window. It is made anew each time, so that it uses no memory while it is closed.
@@ -409,6 +474,8 @@ fn main() {
                 library: Mutex::default(),
                 library_file: Store::new(name, "wallpapers"),
                 pictures: std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name).join("pictures"),
+                widgets: Widgets::start(),
+                chosen: Mutex::default(),
                 paused: AtomicBool::new(false),
                 seen: Mutex::default(),
                 syncing: Mutex::default(),
@@ -430,7 +497,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture])
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {
@@ -441,6 +508,7 @@ fn main() {
             let shared = app.state::<Shared>();
             shared.quitting.store(true, Ordering::Relaxed);
             shared.wallpaper.stop();
+            shared.widgets.stop();
         }
         _ => {}
     });

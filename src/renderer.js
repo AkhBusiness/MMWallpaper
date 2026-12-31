@@ -48,6 +48,74 @@ function words(video) {
 
 const label = (screen) => `Screen ${screen.number}`
 
+const WIDGETS = [['clock', 'Clock'], ['bars', 'Sound bars']]
+// The widget that is being dragged now, as "screen/kind". What the app says about its place is not followed meanwhile.
+let dragged = null
+
+function put(box, { x, y, width, height }) {
+  box.style.left = `${(x - width / 2) * 100}%`
+  box.style.top = `${(y - height / 2) * 100}%`
+  box.style.width = `${width * 100}%`
+  box.style.height = `${height * 100}%`
+}
+
+const widgetOf = (screen, kind) => now.screens.find(({ id }) => id === screen)?.widgets.find((widget) => widget.kind === kind)
+
+// A widget follows the mouse on the small picture, and on the real screen at the same time.
+function makeDraggable(box, screen, kind) {
+  // One message at a time: the newest place waits while the one before is on its way.
+  let sending = false
+  let waiting = null
+  const send = async (place, keep) => {
+    waiting = { place, keep }
+    if (sending) return
+    sending = true
+    while (waiting) {
+      const { place, keep } = waiting
+      waiting = null
+      await api.setWidget(screen, kind, place, keep)
+    }
+    sending = false
+  }
+  const move = (widget, x, y, keep) => {
+    widget.x = Math.min(Math.max(x, widget.width / 2), 1 - widget.width / 2)
+    widget.y = Math.min(Math.max(y, widget.height / 2), 1 - widget.height / 2)
+    put(box, widget)
+    send({ x: widget.x, y: widget.y }, keep)
+  }
+
+  box.addEventListener('pointerdown', (down) => {
+    const widget = widgetOf(screen, kind)
+    if (!widget || down.button !== 0) return
+    const stage = box.parentElement.getBoundingClientRect()
+    const from = { x: widget.x, y: widget.y }
+    dragged = `${screen}/${kind}`
+    box.setPointerCapture(down.pointerId)
+    box.classList.add('dragging')
+    const at = (e) => [from.x + (e.clientX - down.clientX) / stage.width, from.y + (e.clientY - down.clientY) / stage.height]
+    const onMove = (e) => move(widget, ...at(e), false)
+    const onEnd = (e) => {
+      box.removeEventListener('pointermove', onMove)
+      box.removeEventListener('pointerup', onEnd)
+      box.removeEventListener('pointercancel', onEnd)
+      box.classList.remove('dragging')
+      dragged = null
+      move(widget, ...at(e), true)
+    }
+    box.addEventListener('pointermove', onMove)
+    box.addEventListener('pointerup', onEnd)
+    box.addEventListener('pointercancel', onEnd)
+  })
+  // The arrow keys move it too, a small step at a time.
+  box.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: [-0.01, 0], ArrowRight: [0.01, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] }[e.key]
+    const widget = widgetOf(screen, kind)
+    if (!step || !widget) return
+    e.preventDefault()
+    move(widget, widget.x + step[0], widget.y + step[1], true)
+  })
+}
+
 function buildScreens(screens) {
   rows.clear()
   list.replaceChildren(...screens.map((screen) => {
@@ -62,9 +130,33 @@ function buildScreens(screens) {
     reset.addEventListener('click', () => act(screen.id, () => api.reset(screen.id)))
     const actions = el('div', 'actions')
     actions.append(choose, reset)
+
+    // The widgets: a switch for each, and a small picture of the screen on which they are dragged to their place.
+    const switches = el('div', 'switches')
+    switches.append(el('span', 'muted', 'Widgets'))
+    const stage = el('div', 'stage')
+    stage.style.aspectRatio = `${screen.width} / ${screen.height}`
+    const parts = new Map()
+    for (const [kind, title] of WIDGETS) {
+      const check = el('input')
+      check.type = 'checkbox'
+      check.addEventListener('change', () => api.setWidget(screen.id, kind, { on: check.checked }).then(refresh))
+      const line = el('label', 'check')
+      line.append(check, el('span', '', title))
+      switches.append(line)
+      const box = el('button', 'box', title)
+      box.title = `Drag the ${title.toLowerCase()} to its place`
+      makeDraggable(box, screen.id, kind)
+      stage.append(box)
+      parts.set(kind, { check, box })
+    }
+    const tip = el('p', 'muted tip', 'Drag a widget to its place on the screen.')
+    const widgets = el('div', 'widgets')
+    widgets.append(switches, stage, tip)
+
     const item = el('li')
-    item.append(name, state, actions)
-    rows.set(screen.id, { state, choose, reset })
+    item.append(name, state, actions, widgets)
+    rows.set(screen.id, { state, choose, reset, stage, tip, parts })
     return item
   }))
 
@@ -134,6 +226,21 @@ function update() {
     row.choose.disabled = busy.has(id)
     row.reset.disabled = busy.has(id) || !video
   }
+  for (const { id, video, widgets } of now.screens) {
+    const row = rows.get(id)
+    for (const widget of widgets) {
+      const { check, box } = row.parts.get(widget.kind)
+      check.checked = widget.on
+      box.hidden = !widget.on
+      if (dragged !== `${id}/${widget.kind}`) put(box, widget)
+    }
+    const any = widgets.some((widget) => widget.on)
+    row.stage.hidden = !any
+    row.tip.hidden = !any
+    // The small picture of the screen shows the video that plays there, when its picture is known.
+    const address = video && pictures.get(video.file)
+    row.stage.style.backgroundImage = address ? `url("${address}")` : ''
+  }
   for (const button of targets.children) button.setAttribute('aria-pressed', String(button.dataset.screen === target))
   document.getElementById('empty').hidden = now.library.length > 0
   for (const { file, missing } of now.library) {
@@ -167,7 +274,7 @@ async function refresh() {
   const { value, error } = await api.state()
   if (error) return say(error)
   now = value
-  const screens = JSON.stringify(value.screens.map(({ video, ...screen }) => screen))
+  const screens = JSON.stringify(value.screens.map(({ video, widgets, ...screen }) => screen))
   if (screens !== madeScreens) {
     madeScreens = screens
     buildScreens(value.screens)
