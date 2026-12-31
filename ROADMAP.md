@@ -12,19 +12,20 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.3.0 | Your wallpapers: a list with small pictures, add and remove, one click to use one | Built, waiting for the owner's test |
 | 0.4.0 | Widgets on top of the wallpaper: a clock with the date, and sound bars that move with what the PC plays. Each one can be switched on or off for a screen and dragged to its place. More widgets *(to decide: song name, processor and memory, weather)* | Built, waiting for the owner's test |
 | 0.5.0 | How the video fills the screen: fill, fit, stretch, or one video stretched over all screens. Sound: on, off, volume. Playback speed. | Built, waiting for the owner's test |
-| 0.6.0 | Playlist: change the wallpaper after some minutes, at a time of day, or when a program opens; in order or random | Planned |
-| 0.7.0 | Rules for programs: when a chosen program is open or plays sound, pause, stop or mute | Planned |
-| 0.8.0 | Web pages as a background, from a file or a link. They react to the mouse. | Planned |
-| 0.9.0 | Scenes, part 1: a picture that moves, with effects such as rain, snow, light and waves. Change its colors. | Planned |
-| 0.10.0 | Scenes, part 2: scenes that react to music and to the mouse, and 3D scenes | Planned |
-| 0.11.0 | Editor, part 1: make a scene from a picture with layers and effects, and save it | Planned |
-| 0.12.0 | Editor, part 2: particles (rain, sparks, smoke), small scripts inside a scene, save a scene as a video or GIF | Planned |
-| 0.13.0 | Online library: browse, search, download, and share your own *(to decide: where it lives)* | Planned |
-| 0.14.0 | Screensaver, and the Windows lock screen | Planned |
-| 0.15.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
-| 0.16.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
-| 0.17.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
-| 0.18.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped | Planned |
+| 0.6.0 | Videos that change by themselves: after some minutes, in order or random; at a time of day; when a program opens | Planned |
+| 0.7.0 | Rules for programs: while a chosen program is open or plays sound, pause, stop or mute the videos | Planned |
+| 0.8.0 | Desktop icons: their size, saved arrangements that can be put back, hide them, another picture for a shortcut. With a way to put everything back as it was. | Planned |
+| 0.9.0 | Web pages as a background, from a file or a link. They react to the mouse. | Planned |
+| 0.10.0 | Scenes, part 1: a picture that moves, with effects such as rain, snow, light and waves. Change its colors. | Planned |
+| 0.11.0 | Scenes, part 2: scenes that react to music and to the mouse, and 3D scenes | Planned |
+| 0.12.0 | Editor, part 1: make a scene from a picture with layers and effects, and save it | Planned |
+| 0.13.0 | Editor, part 2: particles (rain, sparks, smoke), small scripts inside a scene, save a scene as a video or GIF | Planned |
+| 0.14.0 | Online library: browse, search, download, and share your own *(to decide: where it lives)* | Planned |
+| 0.15.0 | Screensaver, and the Windows lock screen | Planned |
+| 0.16.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
+| 0.17.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
+| 0.18.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
+| 0.19.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped | Planned |
 | 1.0.0 | First public release, once all of the above work | Planned |
 
 ## Left out
