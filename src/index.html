@@ -24,7 +24,7 @@
     <div id="board">
       <div>
         <div class="row between">
-          <p class="muted small" id="mapTip">Drag a video onto a screen, or click a screen and then a video.</p>
+          <p class="muted small" id="mapTip">Drag a wallpaper onto a screen, or click a screen and then a wallpaper.</p>
           <div id="mode" class="row" role="group" aria-label="How the screens are used" hidden>
             <button id="modeEach">One per screen</button>
             <button id="modeAll">One over all screens</button>
@@ -33,9 +33,16 @@
         <div id="mapFrame"><div id="map"></div></div>
         <div class="row between head">
           <h2>Your wallpapers</h2>
-          <button id="addBtn">Add videos</button>
+          <div class="row">
+            <button id="pageBtn" aria-expanded="false">Add a web page</button>
+            <button id="addBtn">Add files</button>
+          </div>
         </div>
-        <p id="empty" class="muted small">Add videos, or drop video files anywhere on this window. They are kept here.</p>
+        <form id="pageForm" class="planForm" hidden>
+          <input id="pageAddress" type="text" placeholder="A link, such as https://example.com" aria-label="Link to the web page" dir="ltr" spellcheck="false" autocomplete="off">
+          <button class="primary">Add</button>
+        </form>
+        <p id="empty" class="muted small">Add videos or web pages, or drop files anywhere on this window. They are kept here.</p>
         <ul id="tiles"></ul>
       </div>
       <aside id="panel" aria-label="The chosen screen">
@@ -43,10 +50,10 @@
         <p id="panelSize" class="muted small"></p>
         <p id="panelState" class="small" dir="auto"></p>
         <div id="panelOptions">
-          <label class="pick"><span class="muted">Size</span><select id="fit"></select></label>
+          <label class="pick" id="fitLine"><span class="muted">Size</span><select id="fit"></select></label>
           <label class="check"><input id="sound" type="checkbox"> <span>Sound</span></label>
           <input id="volume" type="range" min="0" max="100" step="1" title="Volume" aria-label="Volume">
-          <label class="pick"><span class="muted">Speed</span><select id="speed"></select></label>
+          <label class="pick" id="speedLine"><span class="muted">Speed</span><select id="speed"></select></label>
           <label class="pick"><span class="muted">Change</span><select id="every"></select></label>
           <select id="order" aria-label="Which video comes next"><option value="order">in order</option><option value="random">random</option></select>
         </div>

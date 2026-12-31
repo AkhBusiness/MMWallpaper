@@ -16,6 +16,7 @@ main { padding: 20px 28px 28px; }
 h2 { margin: 0; }
 .small { font-size: 13px; }
 .head { margin-top: 22px; }
+#pageForm { margin-bottom: 4px; }
 #message { margin: 0 0 14px; color: var(--error); }
 /* Written so that they count no more than the shared look's own rules: the special buttons below (screens,
    wallpapers, widgets) then need nothing to get out of their way. */
@@ -47,7 +48,7 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 #tiles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
 #tiles li { position: relative; min-width: 0; }
 .tile { display: block; width: 100%; height: auto; padding: 0; border: 0; background: none; text-align: start; white-space: normal; cursor: grab; touch-action: none; }
-.tile .picture { display: block; width: 100%; aspect-ratio: 16 / 9; border: 2px solid transparent; border-radius: 8px; background: var(--line) center / cover no-repeat; }
+.tile .picture { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 16 / 9; color: var(--muted); font-size: 12px; border: 2px solid transparent; border-radius: 8px; background: var(--line) center / cover no-repeat; }
 .tile:hover:not(:disabled) .picture, .tile:focus-visible .picture, .tile.used .picture { border-color: var(--accent); }
 .tile .title { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .where { display: block; min-height: 18px; font-size: 12px; color: var(--muted); }

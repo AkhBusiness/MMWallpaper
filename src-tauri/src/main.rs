@@ -5,6 +5,7 @@ mod icons;
 mod sound;
 mod thumbs;
 mod wallpaper;
+mod web;
 mod watch;
 mod widgets;
 
@@ -28,6 +29,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 use wallpaper::{Event, Fit, Options, Screen, Wallpaper, ALL};
+use web::Web;
 use widgets::{Chosen, Kind, Layout, Widgets};
 
 /// An error, in words for the page.
@@ -125,6 +127,8 @@ struct Ruled {
 
 struct Shared {
     wallpaper: Wallpaper,
+    /// The web pages that play as wallpaper. A place has a video or a page, never both.
+    web: Web,
     settings: Settings,
     /// The name of the settings folder and of the line that starts the app with Windows.
     name: &'static str,
@@ -226,7 +230,9 @@ impl Shared {
     fn apply_pauses(&self) {
         let screens: Vec<String> = self.videos.lock().unwrap().keys().cloned().collect();
         for screen in screens {
-            self.wallpaper.pause(&screen, self.why_paused(&screen).is_some());
+            let paused = self.why_paused(&screen).is_some();
+            self.wallpaper.pause(&screen, paused);
+            self.web.pause(&screen, paused);
         }
     }
 
@@ -296,6 +302,7 @@ impl Shared {
             let _one_at_a_time = self.syncing.lock().unwrap();
             for other in ended {
                 self.wallpaper.reset(&other);
+                self.web.reset(&other);
             }
         }
         self.save();
@@ -318,7 +325,7 @@ impl Shared {
             return;
         }
         // After some minutes: the next of "Your wallpapers", or any other one.
-        let library: Vec<PathBuf> = self.library.lock().unwrap().iter().filter(|file| file.is_file()).cloned().collect();
+        let library: Vec<PathBuf> = self.library.lock().unwrap().iter().filter(|file| is_there(file)).cloned().collect();
         let mut next = Vec::new();
         if library.len() > 1 {
             let turns = self.turns.lock().unwrap().clone();
@@ -362,7 +369,7 @@ impl Shared {
             }
         }
         for (place, file) in next {
-            if file.is_file() {
+            if is_there(&file) {
                 self.choose(place, file, app);
             }
         }
@@ -378,7 +385,7 @@ impl Shared {
         };
         let changes: Vec<Change> = self.changes.lock().unwrap().iter().filter(|change| change.program.as_ref().is_some_and(|name| new.contains(name))).cloned().collect();
         for change in changes {
-            if change.file.is_file() {
+            if is_there(&change.file) {
                 self.choose(change.place, change.file, app);
             }
         }
@@ -418,17 +425,28 @@ impl Shared {
         }
         for place in take_away {
             self.wallpaper.reset(&place);
+            self.web.reset(&place);
         }
         // When a rule starts or stops making the videos silent, those that play are told.
         if self.muted_before.swap(ruled.mute, Ordering::Relaxed) != ruled.mute {
             let places: Vec<String> = self.videos.lock().unwrap().keys().cloned().collect();
             for place in places {
-                self.wallpaper.set(&place, self.options_now(&place));
+                let options = self.options_now(&place);
+                self.wallpaper.set(&place, options);
+                self.web.set_sound(&place, options.sound);
             }
         }
         for (place, on, file) in start {
             let options = self.options_now(&place);
-            if self.wallpaper.play(&place, &on, &file, options).is_err() {
+            // A place has a video or a web page. Whichever it had before goes away.
+            let started = if is_page(&file) {
+                self.wallpaper.reset(&place);
+                address_of(&file).ok_or(()).and_then(|address| self.web.play(&place, &on, &address, &thumbs::kept(&file, &self.pictures), options.sound))
+            } else {
+                self.web.reset(&place);
+                self.wallpaper.play(&place, &on, &file, options)
+            };
+            if started.is_err() {
                 if let Some(video) = self.videos.lock().unwrap().get_mut(&place) {
                     video.stage = Stage::Blocked;
                 }
@@ -479,6 +497,8 @@ const KINDS: [(&str, Kind); 2] = [("clock", Kind::Clock), ("bars", Kind::Bars)];
 struct Shown {
     file: String,
     name: String,
+    /// A web page, not a video.
+    page: bool,
     stage: &'static str,
     paused: Option<&'static str>,
 }
@@ -488,8 +508,37 @@ struct Shown {
 struct Item {
     file: String,
     name: String,
+    /// A web page, not a video.
+    page: bool,
     /// The file was deleted or moved, or its drive is not connected.
     missing: bool,
+}
+
+/// The kinds of file that are a web page.
+const PAGES: [&str; 2] = ["html", "htm"];
+
+/// A wallpaper that is a link to a page on the web, not a file.
+fn is_link(wallpaper: &Path) -> bool {
+    let text = wallpaper.to_string_lossy();
+    text.starts_with("https://") || text.starts_with("http://")
+}
+
+/// A wallpaper that is a web page: a link, or a page in a file.
+fn is_page(wallpaper: &Path) -> bool {
+    is_link(wallpaper) || wallpaper.extension().is_some_and(|kind| PAGES.iter().any(|page| kind.eq_ignore_ascii_case(page)))
+}
+
+/// Whether a wallpaper can be used now. A link is always taken to be there.
+fn is_there(wallpaper: &Path) -> bool {
+    is_link(wallpaper) || wallpaper.is_file()
+}
+
+/// What the web view is given to open a page: the link itself, or the file's place written as a link.
+fn address_of(page: &Path) -> Option<String> {
+    if is_link(page) {
+        return Some(page.to_string_lossy().into_owned());
+    }
+    url::Url::from_file_path(page).ok().map(|address| address.to_string())
 }
 
 #[derive(Serialize)]
@@ -511,6 +560,10 @@ struct RuleShown {
 }
 
 fn name_of(file: &Path) -> String {
+    // A link is known by its site and what comes after, without the "https://".
+    if let Some(address) = is_link(file).then(|| url::Url::parse(&file.to_string_lossy()).ok()).flatten() {
+        return format!("{}{}", address.host_str().unwrap_or_default(), address.path().trim_end_matches('/'));
+    }
     file.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
@@ -532,6 +585,7 @@ fn state(shared: State<Shared>) -> Everything {
             let video = videos.get(&place).map(|video| Shown {
                 file: video.file.to_string_lossy().into_owned(),
                 name: name_of(&video.file),
+                page: is_page(&video.file),
                 stage: match video.stage {
                     Stage::Waiting if stopped => "held",
                     Stage::Waiting | Stage::Opening => "opening",
@@ -557,7 +611,7 @@ fn state(shared: State<Shared>) -> Everything {
         })
         .collect();
     let library = shared.library.lock().unwrap();
-    let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), missing: !file.is_file() }).collect();
+    let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), page: is_page(file), missing: !is_there(file) }).collect();
     let changes = shared.changes.lock().unwrap();
     let changes = changes.iter().map(|change| Planned { at: change.at.clone(), program: change.program.clone(), name: name_of(&change.file), place: change.place.clone() }).collect();
     Everything { screens, library, changes, rules, autostart: autostart::is_on(shared.name) }
@@ -570,10 +624,10 @@ const VIDEOS: [&str; 7] = ["mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm"];
 /// and when they were dropped on a place, the first one plays there.
 #[tauri::command(async)]
 fn drop_videos(files: Vec<String>, place: Option<String>, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
-    let is_video = |file: &PathBuf| file.is_file() && file.extension().is_some_and(|kind| VIDEOS.iter().any(|video| kind.eq_ignore_ascii_case(video)));
+    let is_video = |file: &PathBuf| file.is_file() && file.extension().is_some_and(|kind| VIDEOS.iter().chain(&PAGES).any(|video| kind.eq_ignore_ascii_case(video)));
     let videos: Vec<PathBuf> = files.into_iter().map(PathBuf::from).filter(is_video).collect();
     let Some(first) = videos.first().cloned() else {
-        return Err(Failure { error: "None of these files is a video that MMWallpaper can play.".into() });
+        return Err(Failure { error: "None of these files is a video or a web page that MMWallpaper can show.".into() });
     };
     shared.add_to_library(videos);
     match place {
@@ -589,7 +643,8 @@ fn drop_videos(files: Vec<String>, place: Option<String>, app: AppHandle, shared
 #[tauri::command(async)]
 fn add_videos(window: tauri::WebviewWindow, shared: State<Shared>) {
     let app = window.app_handle();
-    let picked = app.dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_files();
+    let kinds: Vec<&str> = VIDEOS.iter().chain(&PAGES).copied().collect();
+    let picked = app.dialog().file().set_parent(&window).add_filter("Videos and web pages", &kinds).blocking_pick_files();
     shared.add_to_library(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()));
     let _ = app.emit("changed", ());
 }
@@ -607,6 +662,21 @@ fn remove_video(file: String, app: AppHandle, shared: State<Shared>) {
 }
 
 const NOT_IN_LIST: &str = "That video is not in your list any more.";
+
+/// Adds a page on the web to "Your wallpapers", by its link.
+#[tauri::command(async)]
+fn add_page(address: String, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let typed = address.trim();
+    // "example.com" is taken as "https://example.com".
+    let full = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+    let link = url::Url::parse(&full).ok().filter(|link| matches!(link.scheme(), "https" | "http") && link.host_str().is_some_and(|site| site.contains('.') || site == "localhost"));
+    let Some(link) = link else {
+        return Err(Failure { error: "That is not a link to a web page. A link looks like https://example.com".into() });
+    };
+    shared.add_to_library([PathBuf::from(link.to_string())]);
+    let _ = app.emit("changed", ());
+    Ok(())
+}
 
 /// Plays one of "Your wallpapers" behind the icons of a place: one screen, or `ALL` of them together.
 #[tauri::command(async)]
@@ -626,7 +696,9 @@ fn picture(file: String, shared: State<Shared>) -> Result<Response, Failure> {
     if !shared.library.lock().unwrap().contains(&file) {
         return Err(Failure { error: NOT_IN_LIST.into() });
     }
-    thumbs::jpeg(&file, &shared.pictures).map(Response::new).ok_or_else(|| Failure { error: "Windows has no picture for this video.".into() })
+    // The picture of a web page is taken by the app itself, once the page has been shown.
+    let picture = if is_page(&file) { std::fs::read(thumbs::kept(&file, &shared.pictures)).ok() } else { thumbs::jpeg(&file, &shared.pictures) };
+    picture.map(Response::new).ok_or_else(|| Failure { error: "There is no picture of this one yet.".into() })
 }
 
 /// Takes the video away from one screen, which shows its old background again. A video that lies over
@@ -641,6 +713,7 @@ fn reset(screen: String, app: AppHandle, shared: State<Shared>) {
         place
     };
     shared.wallpaper.reset(&place);
+    shared.web.reset(&place);
     shared.save();
     let _ = app.emit("changed", ());
 }
@@ -657,7 +730,9 @@ fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Opt
     options.speed = speed.filter(|v| v.is_finite()).map_or(options.speed, |v| v.clamp(0.25, 2.0));
     let text = serde_json::to_string(&*all).unwrap_or_default();
     drop(all);
-    shared.wallpaper.set(&place, shared.options_now(&place));
+    let now = shared.options_now(&place);
+    shared.wallpaper.set(&place, now);
+    shared.web.set_sound(&place, now.sound);
     if keep {
         let _ = shared.settings.set("options", &text);
         let _ = app.emit("changed", ());
@@ -1011,22 +1086,27 @@ fn main() {
             if name != "MMWallpaper" && std::env::var_os("MMWALLPAPER_TEST").is_some_and(|what| what == "uncovered") {
                 watch::SEES_NO_WINDOWS.store(true, Ordering::Relaxed);
             }
-            let events = handle.clone();
-            let wallpaper = Wallpaper::new(move |screen, event| {
+            // What a video or a web page tells about itself, from its own thread.
+            fn told(events: &AppHandle, place: &str, event: Event) {
                 let shared = events.state::<Shared>();
                 let stage = match event {
                     Event::Playing => Stage::Playing,
                     Event::Failed => Stage::Failed,
                     Event::Stopped => Stage::Stopped,
+                    // A new picture for the list of wallpapers. Nothing else has changed.
+                    Event::Pictured => {
+                        let _ = events.emit("pictured", ());
+                        return;
+                    }
                 };
-                if let Some(video) = shared.videos.lock().unwrap().get_mut(screen) {
+                if let Some(video) = shared.videos.lock().unwrap().get_mut(place) {
                     video.stage = stage;
                     if stage == Stage::Playing {
                         video.tries = 0;
                     }
                 }
                 if stage == Stage::Stopped {
-                    // Explorer was started again, or the screen changed: wait until that has settled, then put the video back.
+                    // Explorer was started again, or the screen changed: wait until that has settled, then put it back.
                     let later = events.clone();
                     thread::spawn(move || {
                         thread::sleep(Duration::from_secs(2));
@@ -1034,9 +1114,14 @@ fn main() {
                     });
                 }
                 let _ = events.emit("changed", ());
-            });
+            }
+            let (videos, pages) = (handle.clone(), handle.clone());
+            let wallpaper = Wallpaper::new(move |place, event| told(&videos, place, event));
+            let folder = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name);
+            let web = Web::new(folder.join("web"), move |place, event| told(&pages, place, event));
             app.manage(Shared {
                 wallpaper,
+                web,
                 settings: Settings::new(name),
                 name,
                 videos: Mutex::default(),
@@ -1083,7 +1168,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, drop_videos, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {
@@ -1094,6 +1179,7 @@ fn main() {
             let shared = app.state::<Shared>();
             shared.quitting.store(true, Ordering::Relaxed);
             shared.wallpaper.stop();
+            shared.web.stop();
             shared.widgets.stop();
         }
         _ => {}

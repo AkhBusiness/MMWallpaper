@@ -14,6 +14,7 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 - One video can lie over all screens together, as one big picture
 - **Your wallpapers** keeps the videos you add, each with a small picture. You can also drop video files on the window
 - A screen's video can **change by itself**: to the next of your wallpapers every few minutes (in order or random), at a time of day, or when a program opens
+- **Web pages** as a background, from a file on your PC or a link. They react to the mouse while it is over the desktop. A page cannot open windows, download files, or use the camera, microphone or your location
 - **Rules for programs**: while a program you choose is open, or while it plays sound, the videos pause, stop or go silent
 - **Desktop icons**: change their size, hide them, save where they are and put them back there with one click, and give a shortcut another picture. **Put everything back** undoes all of it
 - **Widgets** on top of the wallpaper, for each screen: a clock with the date, and sound bars that move with what the PC plays. You drag them to their place on a small picture of the screen. They also work on your normal background, without a video
@@ -36,4 +37,4 @@ MMWallpaper needs Windows 10 or 11 (64-bit) and no administrator password.
 
 ## Please note
 
-MMWallpaper is built with [Tauri](https://github.com/tauri-apps/tauri). Windows itself plays the videos, so no other programs are inside.
+MMWallpaper is built with [Tauri](https://github.com/tauri-apps/tauri). Windows itself plays the videos and shows the web pages, so no other programs are inside.

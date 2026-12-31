@@ -109,6 +109,8 @@ pub enum Event {
     Failed,
     /// The video was taken away without being asked for: the screen was unplugged or changed, or Explorer was started again.
     Stopped,
+    /// A picture of a web page was written, for the list of wallpapers.
+    Pictured,
 }
 
 /// Told the place and what happened there. A place is a screen's `id`, or `ALL`.

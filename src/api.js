@@ -12,6 +12,8 @@ window.api = {
   reset: (screen) => call('reset', { screen }),
   setAutostart: (on) => call('set_autostart', { on }),
   addVideos: () => call('add_videos'),
+  // A page on the web, by its link.
+  addPage: (address) => call('add_page', { address }),
   removeVideo: (file) => call('remove_video', { file }),
   useVideo: (file, place) => call('use_video', { file, screen: place }),
   // Files that were dropped on the window. With a place, the first video plays there.
@@ -40,6 +42,8 @@ window.api = {
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
   onChanged: (fn) => listen('changed', () => fn()),
+  // A picture of a web page was taken and can be fetched now.
+  onPictured: (fn) => listen('pictured', () => fn()),
   // Files from Explorer that are held over the window, or let go there. `at` is where, in the page's own measure.
   onFilesOver: (fn) => {
     const at = ({ x, y }) => ({ x: x / devicePixelRatio, y: y / devicePixelRatio })

@@ -27,7 +27,7 @@ use windows::{
 const SIZE_ASKED: SIZE = SIZE { cx: 320, cy: 180 };
 
 /// Where the picture of this file is kept. A changed file gets a new picture.
-fn kept(file: &Path, folder: &Path) -> PathBuf {
+pub fn kept(file: &Path, folder: &Path) -> PathBuf {
     let mut hash = DefaultHasher::new();
     file.hash(&mut hash);
     if let Ok(about) = fs::metadata(file) {

@@ -157,11 +157,12 @@ const tilesOf = new Map()
 
 function buildLibrary(library) {
   tilesOf.clear()
-  tiles.replaceChildren(...library.map(({ file, name }) => {
-    const picture = el('span', 'picture')
+  tiles.replaceChildren(...library.map(({ file, name, page }) => {
+    // A web page has no picture until it was shown once.
+    const picture = el('span', 'picture', page ? 'Web page' : undefined)
     const where = el('span', 'where')
     const tile = el('button', 'tile')
-    tile.title = `${name}: drag it onto a screen`
+    tile.title = `${page ? file : name}: drag it onto a screen`
     tile.dir = 'auto'
     tile.append(picture, el('span', 'title', name), where)
     makeTileDraggable(tile, file)
@@ -243,6 +244,29 @@ async function fetchPictures() {
 }
 
 $('addBtn').addEventListener('click', () => act(null, api.addVideos))
+
+// A web page is added by its link.
+$('pageBtn').addEventListener('click', () => {
+  $('pageForm').hidden = !$('pageForm').hidden
+  $('pageBtn').setAttribute('aria-expanded', String(!$('pageForm').hidden))
+  if (!$('pageForm').hidden) $('pageAddress').focus()
+})
+$('pageForm').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const { error } = await api.addPage($('pageAddress').value)
+  say(error)
+  if (error) return
+  $('pageAddress').value = ''
+  $('pageForm').hidden = true
+  $('pageBtn').setAttribute('aria-expanded', 'false')
+  refresh()
+})
+
+// A picture of a web page was taken: those without one are asked for again.
+api.onPictured(() => {
+  for (const [file, address] of pictures) if (!address) pictures.delete(file)
+  fetchPictures()
+})
 
 // Files dragged in from Explorer: on a screen they play there, anywhere else they are only added.
 api.onFilesOver((what, at, files) => {
@@ -528,7 +552,7 @@ function update() {
   }
   $('modeEach').setAttribute('aria-pressed', String(!overAll))
   $('modeAll').setAttribute('aria-pressed', String(overAll))
-  $('mapTip').textContent = overAll ? 'Drag a video onto the screens, or click a video.' : now.screens.length > 1 ? 'Drag a video onto a screen, or click a screen and then a video.' : 'Drag a video onto the screen, or click a video.'
+  $('mapTip').textContent = overAll ? 'Drag a wallpaper onto the screens, or click one.' : now.screens.length > 1 ? 'Drag a wallpaper onto a screen, or click a screen and then a wallpaper.' : 'Drag a wallpaper onto the screen, or click one.'
 
   // What the chosen place has.
   const row = chosenRow()
@@ -542,6 +566,11 @@ function update() {
     $('panelOptions').hidden = !row.video
     $('resetBtn').hidden = !row.video
     $('resetBtn').disabled = busy.has(place)
+    // A web page lays itself out, has no speed, and can only be heard or not.
+    const page = Boolean(row.video?.page)
+    $('fitLine').hidden = page
+    $('speedLine').hidden = page
+    $('volume').hidden = page
     $('fit').value = row.options.fit
     $('sound').checked = row.options.sound
     $('volume').disabled = !row.options.sound
@@ -564,7 +593,10 @@ function update() {
     tile.disabled = missing || busy.has(place)
     where.textContent = missing ? 'File not found' : on.length ? `On ${on.join(', ').toLowerCase()}` : ''
     const address = pictures.get(file)
-    if (address) picture.style.backgroundImage = `url("${address}")`
+    if (address) {
+      picture.style.backgroundImage = `url("${address}")`
+      picture.textContent = ''
+    }
   }
 
   // The widgets of the screen chosen on their tab.
