@@ -29,8 +29,8 @@
   <section>
     <h2>Changes ahead</h2>
     <p class="muted note">Put one of your wallpapers on a screen at a time of day, or when a program opens. For a change every few minutes, use "Change" on the screen above.</p>
-    <ul id="changes"></ul>
-    <form id="changeForm">
+    <ul id="changes" class="plans"></ul>
+    <form id="changeForm" class="planForm">
       <select id="changeKind" aria-label="When">
         <option value="time">At a time</option>
         <option value="program">When a program opens</option>
@@ -39,6 +39,25 @@
       <select id="changeProgram" aria-label="Program" hidden></select>
       <select id="changeFile" aria-label="Wallpaper"></select>
       <select id="changePlace" aria-label="Screen"></select>
+      <button class="primary">Add</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Rules for programs</h2>
+    <p class="muted note">While a program is open, or while it plays sound, the videos can pause, stop or go silent. Games and other full-screen programs pause them already. Open the program first, then choose it here.</p>
+    <ul id="rules" class="plans"></ul>
+    <form id="ruleForm" class="planForm">
+      <select id="ruleProgram" aria-label="Program"></select>
+      <select id="ruleWhen" aria-label="When">
+        <option value="open">is open</option>
+        <option value="sound">plays sound</option>
+      </select>
+      <select id="ruleAction" aria-label="What the videos do">
+        <option value="pause">pause the videos</option>
+        <option value="stop">stop the videos</option>
+        <option value="mute">make the videos silent</option>
+      </select>
       <button class="primary">Add</button>
     </form>
   </section>

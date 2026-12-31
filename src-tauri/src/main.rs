@@ -86,6 +86,25 @@ struct Change {
     place: String,
 }
 
+/// What the videos do while a program is open or makes sound.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Rule {
+    /// The name of the program's file, in small letters.
+    program: String,
+    /// "open" or "sound".
+    when: String,
+    /// "pause", "stop" or "mute".
+    action: String,
+}
+
+/// What the rules ask for right now.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Ruled {
+    pause: bool,
+    stop: bool,
+    mute: bool,
+}
+
 struct Shared {
     wallpaper: Wallpaper,
     settings: Settings,
@@ -105,6 +124,10 @@ struct Shared {
     followed: Mutex<HashMap<String, String>>,
     /// The programs of the changes that were open at the last look.
     open_before: Mutex<Vec<String>>,
+    /// The rules for programs. Kept in the settings file.
+    rules: Mutex<Vec<Rule>>,
+    /// Whether a rule made the videos silent at the last look.
+    muted_before: AtomicBool,
     /// "Your wallpapers": the videos that were added or chosen, oldest first. They are kept in a file of their own.
     library: Mutex<Vec<PathBuf>>,
     library_file: Store,
@@ -125,6 +148,35 @@ struct Shared {
 }
 
 impl Shared {
+    /// Whether this rule holds now.
+    fn holds(rule: &Rule, seen: &watch::Seen) -> bool {
+        if rule.when == "sound" { seen.sounding.contains(&rule.program) } else { seen.open.contains(&rule.program) }
+    }
+
+    /// What the rules ask for, with what the watcher saw last.
+    fn ruled(&self, seen: &watch::Seen) -> Ruled {
+        let mut ruled = Ruled::default();
+        for rule in self.rules.lock().unwrap().iter().filter(|rule| Self::holds(rule, seen)) {
+            match rule.action.as_str() {
+                "pause" => ruled.pause = true,
+                "stop" => ruled.stop = true,
+                "mute" => ruled.mute = true,
+                _ => {}
+            }
+        }
+        ruled
+    }
+
+    /// How the video of a place is to be shown and heard now: as chosen, but silent while a rule says so.
+    fn options_now(&self, place: &str) -> Options {
+        let mut options = self.options.lock().unwrap().get(place).copied().unwrap_or_default();
+        let seen = self.seen.lock().unwrap();
+        if self.ruled(&seen).mute {
+            options.sound = false;
+        }
+        options
+    }
+
     /// Why the video of this place is held still, if it is.
     fn why_paused(&self, place: &str) -> Option<&'static str> {
         let seen = self.seen.lock().unwrap();
@@ -142,6 +194,8 @@ impl Shared {
             Some("fullscreen")
         } else if seen.battery {
             Some("battery")
+        } else if self.ruled(&seen).pause {
+            Some("rule")
         } else if covered {
             Some("covered")
         } else {
@@ -195,6 +249,7 @@ impl Shared {
         *self.options.lock().unwrap() = self.settings.get("options").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.turns.lock().unwrap() = self.settings.get("turns").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.changes.lock().unwrap() = self.settings.get("changes").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.rules.lock().unwrap() = self.settings.get("rules").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         self.watch_programs();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut videos = self.videos.lock().unwrap();
@@ -229,9 +284,11 @@ impl Shared {
     /// Tells the watcher which programs matter.
     fn watch_programs(&self) {
         let mut programs: Vec<String> = self.changes.lock().unwrap().iter().filter_map(|change| change.program.clone()).collect();
+        let rules = self.rules.lock().unwrap();
+        programs.extend(rules.iter().map(|rule| rule.program.clone()));
         programs.sort();
         programs.dedup();
-        watch::look_for(programs, false);
+        watch::look_for(programs, rules.iter().any(|rule| rule.when == "sound"));
     }
 
     /// The changes that come by themselves. Called every few seconds.
@@ -315,10 +372,12 @@ impl Shared {
             return;
         }
         let screens = wallpaper::screens();
+        let ruled = self.ruled(&self.seen.lock().unwrap());
         let (mut start, mut take_away) = (Vec::new(), Vec::new());
         for (place, video) in self.videos.lock().unwrap().iter_mut() {
             let on: Vec<Screen> = screens.iter().filter(|screen| place == ALL || screen.id == *place).cloned().collect();
-            if on.is_empty() {
+            // A rule stops the videos, which also frees their memory. They come back when the rule no longer holds.
+            if on.is_empty() || ruled.stop {
                 // Unplugged. The video comes back with the screen.
                 if video.stage != Stage::Waiting {
                     video.stage = Stage::Waiting;
@@ -339,8 +398,15 @@ impl Shared {
         for place in take_away {
             self.wallpaper.reset(&place);
         }
+        // When a rule starts or stops making the videos silent, those that play are told.
+        if self.muted_before.swap(ruled.mute, Ordering::Relaxed) != ruled.mute {
+            let places: Vec<String> = self.videos.lock().unwrap().keys().cloned().collect();
+            for place in places {
+                self.wallpaper.set(&place, self.options_now(&place));
+            }
+        }
         for (place, on, file) in start {
-            let options = self.options.lock().unwrap().get(&place).copied().unwrap_or_default();
+            let options = self.options_now(&place);
             if self.wallpaper.play(&place, &on, &file, options).is_err() {
                 if let Some(video) = self.videos.lock().unwrap().get_mut(&place) {
                     video.stage = Stage::Blocked;
@@ -410,7 +476,17 @@ struct Everything {
     screens: Vec<Row>,
     library: Vec<Item>,
     changes: Vec<Planned>,
+    rules: Vec<RuleShown>,
     autostart: bool,
+}
+
+/// A rule for a program, for the page.
+#[derive(Serialize)]
+struct RuleShown {
+    #[serde(flatten)]
+    rule: Rule,
+    /// It holds right now.
+    now: bool,
 }
 
 fn name_of(file: &Path) -> String {
@@ -423,6 +499,11 @@ fn state(shared: State<Shared>) -> Everything {
     let chosen = shared.chosen.lock().unwrap();
     let options = shared.options.lock().unwrap();
     let turns = shared.turns.lock().unwrap();
+    let (stopped, rules) = {
+        let seen = shared.seen.lock().unwrap();
+        let rules = shared.rules.lock().unwrap().iter().map(|rule| RuleShown { rule: rule.clone(), now: Shared::holds(rule, &seen) }).collect();
+        (shared.ruled(&seen).stop, rules)
+    };
     let screens = wallpaper::screens()
         .into_iter()
         .map(|screen| {
@@ -431,6 +512,7 @@ fn state(shared: State<Shared>) -> Everything {
                 file: video.file.to_string_lossy().into_owned(),
                 name: name_of(&video.file),
                 stage: match video.stage {
+                    Stage::Waiting if stopped => "held",
                     Stage::Waiting | Stage::Opening => "opening",
                     Stage::Playing => "playing",
                     Stage::Failed => "failed",
@@ -457,7 +539,7 @@ fn state(shared: State<Shared>) -> Everything {
     let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), missing: !file.is_file() }).collect();
     let changes = shared.changes.lock().unwrap();
     let changes = changes.iter().map(|change| Planned { at: change.at.clone(), program: change.program.clone(), name: name_of(&change.file), place: change.place.clone() }).collect();
-    Everything { screens, library, changes, autostart: autostart::is_on(shared.name) }
+    Everything { screens, library, changes, rules, autostart: autostart::is_on(shared.name) }
 }
 
 /// The kinds of video that Windows itself can play.
@@ -543,10 +625,9 @@ fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Opt
     options.sound = sound.unwrap_or(options.sound);
     options.volume = volume.filter(|v| v.is_finite()).map_or(options.volume, |v| v.clamp(0.0, 1.0));
     options.speed = speed.filter(|v| v.is_finite()).map_or(options.speed, |v| v.clamp(0.25, 2.0));
-    let now = *options;
     let text = serde_json::to_string(&*all).unwrap_or_default();
     drop(all);
-    shared.wallpaper.set(&place, now);
+    shared.wallpaper.set(&place, shared.options_now(&place));
     if keep {
         let _ = shared.settings.set("options", &text);
         let _ = app.emit("changed", ());
@@ -601,6 +682,38 @@ fn remove_change(number: usize, app: AppHandle, shared: State<Shared>) {
     drop(changes);
     shared.watch_programs();
     let _ = app.emit("changed", ());
+}
+
+/// Adds a rule: while a program is open ("open") or makes sound ("sound"), the videos pause, stop or go silent ("mute").
+#[tauri::command(async)]
+fn add_rule(program: String, when: String, action: String, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let program = program.trim().to_lowercase();
+    if program.is_empty() || !["open", "sound"].contains(&when.as_str()) || !["pause", "stop", "mute"].contains(&action.as_str()) {
+        return Err(Failure { error: "Choose a program first.".into() });
+    }
+    let rule = Rule { program, when, action };
+    let mut rules = shared.rules.lock().unwrap();
+    if !rules.contains(&rule) {
+        rules.push(rule);
+    }
+    let _ = shared.settings.set("rules", &serde_json::to_string(&*rules).unwrap_or_default());
+    drop(rules);
+    shared.watch_programs();
+    shared.sync(&app);
+    Ok(())
+}
+
+/// Takes a rule away. `number` counts them from 0, in the order they are shown.
+#[tauri::command(async)]
+fn remove_rule(number: usize, app: AppHandle, shared: State<Shared>) {
+    let mut rules = shared.rules.lock().unwrap();
+    if number < rules.len() {
+        rules.remove(number);
+    }
+    let _ = shared.settings.set("rules", &serde_json::to_string(&*rules).unwrap_or_default());
+    drop(rules);
+    shared.watch_programs();
+    shared.sync(&app);
 }
 
 /// The programs that have a window open now, to choose one from.
@@ -749,6 +862,8 @@ fn main() {
                 since: Mutex::default(),
                 followed: Mutex::default(),
                 open_before: Mutex::default(),
+                rules: Mutex::default(),
+                muted_before: AtomicBool::new(false),
                 library: Mutex::default(),
                 library_file: Store::new(name, "wallpapers"),
                 pictures: std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name).join("pictures"),
@@ -783,7 +898,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs])
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

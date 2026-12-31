@@ -32,6 +32,7 @@ const WHY = {
   away: '',
   fullscreen: ': a full-screen app is open',
   battery: ': the PC is on battery',
+  rule: ': a rule for a program',
   covered: ': a window covers this screen'
 }
 
@@ -41,6 +42,7 @@ function words(video, overAll) {
   if (stage === 'failed') return [`Windows can't play ${name}. Try another video.`, 'error']
   if (stage === 'blocked') return ['MMWallpaper could not reach the desktop.', 'error']
   if (stage === 'stopped') return [`${name} stopped. Choose it again.`, 'error']
+  if (stage === 'held') return [`Stopped ${name} for now: a rule for a program`, '']
   const where = overAll ? ', over all screens together' : ''
   if (paused) return [`Paused ${name}${where}${overAll && paused === 'covered' ? ': windows cover all screens' : WHY[paused] ?? ''}`, '']
   if (stage === 'playing') return [`Playing ${name}${where}`, '']
@@ -347,6 +349,12 @@ async function refresh() {
     buildChanges(value.changes)
   }
   changeForm.querySelector('button').disabled = !changeFile.value || !changePlace.value
+  const rules = JSON.stringify(value.rules)
+  if (rules !== madeRules) {
+    madeRules = rules
+    buildRules(value.rules)
+  }
+  offerPrograms()
   autostart.checked = value.autostart
   update()
 }
@@ -358,6 +366,10 @@ let madeChanges = ''
 
 // Puts these choices into a list, and keeps the one that was chosen if it is still there.
 function fill(select, choices) {
+  // A list that is open must not be made again under the mouse, so nothing is done when nothing changed.
+  const made = JSON.stringify(choices)
+  if (select.dataset.made === made) return
+  select.dataset.made = made
   const before = select.value
   select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)))
   if (choices.some(([value]) => value === before)) select.value = before
@@ -396,6 +408,37 @@ changeForm.addEventListener('submit', (e) => {
   e.preventDefault()
   const when = changeKind.value === 'program' ? { program: changeProgram.value } : { at: changeTime.value }
   act(null, () => api.addChange({ ...when, file: changeFile.value, place: changePlace.value }))
+})
+
+// The rules for programs, and the form that adds one.
+const ruleForm = document.getElementById('ruleForm')
+const [ruleProgram, ruleWhen, ruleAction] = ['ruleProgram', 'ruleWhen', 'ruleAction'].map((id) => document.getElementById(id))
+let madeRules = ''
+const WHEN = { open: 'is open', sound: 'plays sound' }
+const ACTION = { pause: 'pause the videos', stop: 'stop the videos', mute: 'make the videos silent' }
+
+function buildRules(rules) {
+  document.getElementById('rules').replaceChildren(...rules.map(({ program, when, action, now: holds }, number) => {
+    const text = el('span', '', `While ${program} ${WHEN[when] ?? when}: ${ACTION[action] ?? action}`)
+    if (holds) text.append(el('span', 'now', ' · now'))
+    const remove = el('button', '', 'Remove')
+    remove.addEventListener('click', () => act(null, () => api.removeRule(number)))
+    const item = el('li')
+    item.append(text, remove)
+    return item
+  }))
+}
+
+// The programs that have a window open now. Asked for again each time the window is looked at.
+async function offerPrograms() {
+  const { value } = await api.programs()
+  fill(ruleProgram, (value ?? []).map((name) => [name, name]))
+  ruleForm.querySelector('button').disabled = !ruleProgram.value
+}
+
+ruleForm.addEventListener('submit', (e) => {
+  e.preventDefault()
+  act(null, () => api.addRule(ruleProgram.value, ruleWhen.value, ruleAction.value))
 })
 
 autostart.addEventListener('change', async () => {

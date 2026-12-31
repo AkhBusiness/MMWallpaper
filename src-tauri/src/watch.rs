@@ -2,12 +2,14 @@
 
 use crate::wallpaper::{self, Screen};
 use std::{
+    collections::HashMap,
     ffi::c_void,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
     },
     thread,
+    time::{Duration, Instant},
 };
 use windows::{
     core::{w, Interface, BOOL, PWSTR},
@@ -58,6 +60,10 @@ pub struct Seen {
 
 /// The programs to look for, by the names of their files in small letters, and whether it matters which of them make sound.
 static ASKED_ABOUT: Mutex<(Vec<String>, bool)> = Mutex::new((Vec::new(), false));
+
+/// When each program was last heard. Music has short silences, so a program counts as making sound for a few seconds more.
+static LAST_HEARD: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+const STILL_SOUNDING: Duration = Duration::from_secs(4);
 
 /// Says which programs to look for from now on. Nothing is looked up while the list is empty.
 pub fn look_for(programs: Vec<String>, sound: bool) {
@@ -130,9 +136,14 @@ unsafe fn look() -> Seen {
     if !asked.is_empty() {
         let running = programs();
         let loud = if sound { loud_programs() } else { Vec::new() };
+        let mut heard = LAST_HEARD.lock().unwrap();
+        let heard = heard.get_or_insert_with(HashMap::new);
         for name in asked {
             let mut mine = running.iter().filter(|(_, other)| *other == name);
             if sound && mine.clone().any(|(number, _)| loud.contains(number)) {
+                heard.insert(name.clone(), Instant::now());
+            }
+            if heard.get(&name).is_some_and(|last| last.elapsed() < STILL_SOUNDING) {
                 seen.sounding.push(name.clone());
             }
             if mine.next().is_some() {

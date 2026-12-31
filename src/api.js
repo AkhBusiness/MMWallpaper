@@ -22,6 +22,9 @@ window.api = {
   addChange: (change) => call('add_change', change),
   removeChange: (number) => call('remove_change', { number }),
   programs: () => call('programs'),
+  // `when` is "open" or "sound", `action` is "pause", "stop" or "mute".
+  addRule: (program, when, action) => call('add_rule', { program, when, action }),
+  removeRule: (number) => call('remove_rule', { number }),
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
   onChanged: (fn) => window.__TAURI__.event.listen('changed', () => fn())
