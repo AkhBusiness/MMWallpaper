@@ -15,17 +15,18 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.6.0 | Videos that change by themselves: after some minutes, in order or random; at a time of day; when a program opens | Done |
 | 0.7.0 | Rules for programs: while a chosen program is open or plays sound, pause, stop or mute the videos | Done |
 | 0.8.0 | Desktop icons: their size, saved arrangements that can be put back, hide them, another picture for a shortcut. With a way to put everything back as it was. | Built, waiting for the owner's test |
-| 0.9.0 | Web pages as a background, from a file or a link. They react to the mouse. | Planned |
-| 0.10.0 | Scenes, part 1: a picture that moves, with effects such as rain, snow, light and waves. Change its colors. | Planned |
-| 0.11.0 | Scenes, part 2: scenes that react to music and to the mouse, and 3D scenes | Planned |
-| 0.12.0 | Editor, part 1: make a scene from a picture with layers and effects, and save it | Planned |
-| 0.13.0 | Editor, part 2: particles (rain, sparks, smoke), small scripts inside a scene, save a scene as a video or GIF | Planned |
-| 0.14.0 | Online library: browse, search, download, and share your own *(to decide: where it lives)* | Planned |
-| 0.15.0 | Screensaver, and the Windows lock screen | Planned |
-| 0.16.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
-| 0.17.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
-| 0.18.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
-| 0.19.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped | Planned |
+| 0.9.0 | The window in order: five tabs (Wallpapers, Widgets, Changes and rules, Desktop icons, Settings), a picture of the screens, and dragging a video onto a screen. Drop video files on the window to add them. | Planned |
+| 0.10.0 | Web pages as a background, from a file or a link. They react to the mouse. | Planned |
+| 0.11.0 | Scenes, part 1: a picture that moves, with effects such as rain, snow, light and waves. Change its colors. | Planned |
+| 0.12.0 | Scenes, part 2: scenes that react to music and to the mouse, and 3D scenes | Planned |
+| 0.13.0 | Editor, part 1: make a scene from a picture with layers and effects, and save it | Planned |
+| 0.14.0 | Editor, part 2: particles (rain, sparks, smoke), small scripts inside a scene, save a scene as a video or GIF | Planned |
+| 0.15.0 | Online library: browse, search, download, and share your own *(to decide: where it lives)* | Planned |
+| 0.16.0 | Screensaver, and the Windows lock screen | Planned |
+| 0.17.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
+| 0.18.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
+| 0.19.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
+| 0.20.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped | Planned |
 | 1.0.0 | First public release, once all of the above work | Planned |
 
 ## Left out
