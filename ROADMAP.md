@@ -9,9 +9,9 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.0.1 | Choose one video, it plays behind the desktop icons on the main screen, in a loop, without sound. Closing the app brings the old background back. | Done |
 | 0.1.0 | Several screens: choose a video for each screen, see which video is on which screen, and "Reset old background" for a screen | Done |
 | 0.2.0 | Icon near the clock with pause, play and quit. The videos are remembered. Switch: start with Windows. Pauses by itself: game or full-screen app, a maximized window, laptop on battery, screen off or locked. | Done |
-| 0.3.0 | Your wallpapers: a list with small pictures, add and remove, one click to use one | Built, waiting for the owner's test |
-| 0.4.0 | Widgets on top of the wallpaper: a clock with the date, and sound bars that move with what the PC plays. Each one can be switched on or off for a screen and dragged to its place. More widgets *(to decide: song name, processor and memory, weather)* | Built, waiting for the owner's test |
-| 0.5.0 | How the video fills the screen: fill, fit, stretch, or one video stretched over all screens. Sound: on, off, volume. Playback speed. | Built, waiting for the owner's test |
+| 0.3.0 | Your wallpapers: a list with small pictures, add and remove, one click to use one | Done |
+| 0.4.0 | Widgets on top of the wallpaper: a clock with the date, and sound bars that move with what the PC plays. Each one can be switched on or off for a screen and dragged to its place. More widgets *(to decide: song name, processor and memory, weather)* | Done |
+| 0.5.0 | How the video fills the screen: fill, fit, stretch, or one video stretched over all screens. Sound: on, off, volume. Playback speed. | Done |
 | 0.6.0 | Videos that change by themselves: after some minutes, in order or random; at a time of day; when a program opens | Built, waiting for the owner's test |
 | 0.7.0 | Rules for programs: while a chosen program is open or plays sound, pause, stop or mute the videos | Built, waiting for the owner's test |
 | 0.8.0 | Desktop icons: their size, saved arrangements that can be put back, hide them, another picture for a shortcut. With a way to put everything back as it was. | Planned |
