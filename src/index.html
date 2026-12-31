@@ -62,6 +62,30 @@
     </form>
   </section>
 
+  <section id="icons">
+    <div class="row between">
+      <h2>Desktop icons</h2>
+      <button id="iconsBack" disabled>Put everything back</button>
+    </div>
+    <p class="muted note">These are Windows' own icons on your desktop. Before its first change, MMWallpaper keeps how they are, so that "Put everything back" can undo all of it.</p>
+    <div class="options">
+      <label class="pick"><span class="muted">Size</span><input id="iconSize" type="range" min="24" max="160" step="4" aria-label="Icon size"><span id="iconSizeText" class="muted"></span></label>
+      <label class="check"><input id="iconsHidden" type="checkbox"> <span>Hide the icons</span></label>
+    </div>
+    <h3>Arrangements</h3>
+    <p class="muted note">Put your icons where you like them on the desktop, then save that here. One click puts them back there later.</p>
+    <ul id="arrangements" class="plans"></ul>
+    <form id="arrangeForm" class="planForm">
+      <input id="arrangeName" type="text" maxlength="40" placeholder="A name, such as Work" aria-label="Name of the arrangement" dir="auto">
+      <button class="primary">Save where the icons are now</button>
+    </form>
+    <h3>Picture of a shortcut</h3>
+    <div class="planForm">
+      <select id="shortcut" aria-label="Shortcut"></select>
+      <button id="shortcutBtn">Choose a picture</button>
+    </div>
+  </section>
+
   <p class="muted hint">The videos go on playing when you close this window. To pause them or to quit, use the MMWallpaper icon near the clock.</p>
 </main>
 <footer>

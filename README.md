@@ -15,6 +15,7 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 - **Your wallpapers** keeps the videos you add or choose, each with a small picture. One click puts a video on a screen
 - A screen's video can **change by itself**: to the next of your wallpapers every few minutes (in order or random), at a time of day, or when a program opens
 - **Rules for programs**: while a program you choose is open, or while it plays sound, the videos pause, stop or go silent
+- **Desktop icons**: change their size, hide them, save where they are and put them back there with one click, and give a shortcut another picture. **Put everything back** undoes all of it
 - **Widgets** on top of the wallpaper, for each screen: a clock with the date, and sound bars that move with what the PC plays. You drag them to their place on a small picture of the screen. They also work on your normal background, without a video
 - **Reset old background** takes the video away from a screen
 - The videos go on when you close the window. The MMWallpaper icon near the clock opens the window again, and its menu has **Pause**, **Play** and **Quit**

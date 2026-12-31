@@ -355,6 +355,7 @@ async function refresh() {
     buildRules(value.rules)
   }
   offerPrograms()
+  if (!iconsBusy) refreshIcons()
   autostart.checked = value.autostart
   update()
 }
@@ -439,6 +440,72 @@ async function offerPrograms() {
 ruleForm.addEventListener('submit', (e) => {
   e.preventDefault()
   act(null, () => api.addRule(ruleProgram.value, ruleWhen.value, ruleAction.value))
+})
+
+// The desktop's own icons.
+const [iconSize, iconSizeText, iconsHidden, iconsBack, arrangeForm, arrangeName, shortcut, shortcutBtn] = ['iconSize', 'iconSizeText', 'iconsHidden', 'iconsBack', 'arrangeForm', 'arrangeName', 'shortcut', 'shortcutBtn'].map((id) => document.getElementById(id))
+let madeArrangements = ''
+// While something is being done to the icons, the controls wait, so that two changes cannot cross.
+let iconsBusy = false
+
+async function refreshIcons() {
+  const { value } = await api.iconsState()
+  if (!value) return
+  const reachable = value.size !== null
+  for (const control of [iconSize, iconsHidden, shortcutBtn, ...arrangeForm.elements]) control.disabled = iconsBusy || !reachable
+  iconsBack.disabled = iconsBusy || !value.changed
+  if (reachable && document.activeElement !== iconSize) iconSize.value = value.size
+  iconSizeText.textContent = reachable ? `${iconSize.value}` : 'The desktop cannot be reached now.'
+  iconsHidden.checked = value.hidden
+  fill(shortcut, value.shortcuts.map(({ file, name, changed }) => [file, changed ? `${name} (changed)` : name]))
+  shortcutBtn.disabled ||= !shortcut.value
+  const arrangements = JSON.stringify(value.saved)
+  if (arrangements === madeArrangements) return
+  madeArrangements = arrangements
+  document.getElementById('arrangements').replaceChildren(...value.saved.map((name, number) => {
+    const text = el('span', '', name)
+    text.dir = 'auto'
+    const use = el('button', 'primary', 'Use')
+    use.addEventListener('click', () => changeIcons(() => api.iconsUse(number)))
+    const remove = el('button', '', 'Remove')
+    remove.addEventListener('click', () => changeIcons(() => api.iconsForget(number)))
+    const buttons = el('div', 'row')
+    buttons.append(use, remove)
+    const item = el('li')
+    item.append(text, buttons)
+    return item
+  }))
+}
+
+async function changeIcons(what) {
+  iconsBusy = true
+  await refreshIcons()
+  const { error } = await what()
+  iconsBusy = false
+  say(error)
+  await refreshIcons()
+}
+
+iconSize.addEventListener('input', () => (iconSizeText.textContent = iconSize.value))
+// Only when the slider is let go: every step makes Windows lay out the whole desktop again.
+// What was chosen is read at once: `changeIcons` first shows how things are, which would put the control back.
+iconSize.addEventListener('change', () => {
+  const size = Number(iconSize.value)
+  changeIcons(() => api.iconsSize(size))
+})
+iconsHidden.addEventListener('change', () => {
+  const hidden = iconsHidden.checked
+  changeIcons(() => api.iconsHidden(hidden))
+})
+iconsBack.addEventListener('click', () => changeIcons(api.iconsBack))
+shortcutBtn.addEventListener('click', () => {
+  const file = shortcut.value
+  changeIcons(() => api.shortcutPicture(file))
+})
+arrangeForm.addEventListener('submit', (e) => {
+  e.preventDefault()
+  const name = arrangeName.value
+  changeIcons(() => api.iconsSave(name)).then(() => (arrangeName.value = ''))
 })
 
 autostart.addEventListener('change', async () => {

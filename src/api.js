@@ -25,6 +25,15 @@ window.api = {
   // `when` is "open" or "sound", `action` is "pause", "stop" or "mute".
   addRule: (program, when, action) => call('add_rule', { program, when, action }),
   removeRule: (number) => call('remove_rule', { number }),
+  // The desktop's own icons.
+  iconsState: () => call('icons_state'),
+  iconsSize: (size) => call('icons_size', { size }),
+  iconsHidden: (hidden) => call('icons_hidden', { hidden }),
+  iconsSave: (name) => call('icons_save', { name }),
+  iconsUse: (number) => call('icons_use', { number }),
+  iconsForget: (number) => call('icons_forget', { number }),
+  iconsBack: () => call('icons_back'),
+  shortcutPicture: (shortcut) => call('shortcut_picture', { shortcut }),
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
   onChanged: (fn) => window.__TAURI__.event.listen('changed', () => fn())

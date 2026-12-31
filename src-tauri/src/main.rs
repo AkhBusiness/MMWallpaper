@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod icons;
 mod sound;
 mod thumbs;
 mod wallpaper;
@@ -97,6 +98,23 @@ struct Rule {
     action: String,
 }
 
+/// What is kept about the desktop's icons.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct IconsKept {
+    /// How the desktop was before this app first changed it, to put everything back. Nothing while it is as it was.
+    before: Option<IconsBefore>,
+    /// The arrangements that were saved, by name.
+    saved: Vec<(String, icons::Look)>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct IconsBefore {
+    look: icons::Look,
+    /// The shortcuts that got another picture, each with the file its picture came from before, and which picture of that file.
+    pictures: Vec<(PathBuf, String, i32)>,
+}
+
 /// What the rules ask for right now.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Ruled {
@@ -126,6 +144,8 @@ struct Shared {
     open_before: Mutex<Vec<String>>,
     /// The rules for programs. Kept in the settings file.
     rules: Mutex<Vec<Rule>>,
+    /// The desktop's icons: how they were, and the saved arrangements. Kept in the settings file.
+    icons: Mutex<IconsKept>,
     /// Whether a rule made the videos silent at the last look.
     muted_before: AtomicBool,
     /// "Your wallpapers": the videos that were added or chosen, oldest first. They are kept in a file of their own.
@@ -250,6 +270,7 @@ impl Shared {
         *self.turns.lock().unwrap() = self.settings.get("turns").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.changes.lock().unwrap() = self.settings.get("changes").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.rules.lock().unwrap() = self.settings.get("rules").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.icons.lock().unwrap() = self.settings.get("icons").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         self.watch_programs();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut videos = self.videos.lock().unwrap();
@@ -716,6 +737,160 @@ fn remove_rule(number: usize, app: AppHandle, shared: State<Shared>) {
     shared.sync(&app);
 }
 
+const NO_DESKTOP: &str = "Windows did not let MMWallpaper reach the desktop's icons.";
+
+/// Changes something about the desktop's icons. Before the first change, how the desktop is now is
+/// kept, so that everything can be put back. What is kept is written to the settings file afterwards.
+fn change_icons(shared: &Shared, app: &AppHandle, change: impl FnOnce(&mut IconsKept) -> Result<(), ()>) -> Result<(), Failure> {
+    let mut kept = shared.icons.lock().unwrap();
+    if kept.before.is_none() {
+        let look = icons::read().map_err(|_| Failure { error: NO_DESKTOP.into() })?;
+        kept.before = Some(IconsBefore { look, pictures: Vec::new() });
+        // Written at once: a change that is cut short must still be undoable.
+        let _ = shared.settings.set("icons", &serde_json::to_string(&*kept).unwrap_or_default());
+    }
+    let done = change(&mut kept);
+    let _ = shared.settings.set("icons", &serde_json::to_string(&*kept).unwrap_or_default());
+    drop(kept);
+    let _ = app.emit("changed", ());
+    done.map_err(|_| Failure { error: NO_DESKTOP.into() })
+}
+
+/// The desktop's icons, for the page.
+#[derive(Serialize)]
+struct IconsShown {
+    /// Nothing when the desktop could not be asked.
+    size: Option<i32>,
+    hidden: bool,
+    /// Something was changed, so there is something to put back.
+    changed: bool,
+    /// The names of the saved arrangements.
+    saved: Vec<String>,
+    shortcuts: Vec<ShortcutShown>,
+}
+
+#[derive(Serialize)]
+struct ShortcutShown {
+    file: String,
+    name: String,
+    /// It has a picture that this app gave it.
+    changed: bool,
+}
+
+#[tauri::command(async)]
+fn icons_state(shared: State<Shared>) -> IconsShown {
+    let now = icons::glance().ok();
+    let kept = shared.icons.lock().unwrap();
+    let changed = |file: &Path| kept.before.as_ref().is_some_and(|before| before.pictures.iter().any(|(other, _, _)| other == file));
+    IconsShown {
+        size: now.as_ref().map(|look| look.size),
+        hidden: now.is_some_and(|look| look.hidden),
+        changed: kept.before.is_some(),
+        saved: kept.saved.iter().map(|(name, _)| name.clone()).collect(),
+        shortcuts: icons::shortcuts()
+            .iter()
+            .map(|file| ShortcutShown { file: file.to_string_lossy().into_owned(), name: file.file_stem().unwrap_or_default().to_string_lossy().into_owned(), changed: changed(file) })
+            .collect(),
+    }
+}
+
+#[tauri::command(async)]
+fn icons_size(size: i32, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    change_icons(&shared, &app, |_| icons::set_size(size))
+}
+
+#[tauri::command(async)]
+fn icons_hidden(hidden: bool, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    change_icons(&shared, &app, |_| icons::set_hidden(hidden))
+}
+
+/// Saves where the icons are now, and their size, under a name. A name that is there already gets the new arrangement.
+#[tauri::command(async)]
+fn icons_save(name: String, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let name = name.trim().chars().take(40).collect::<String>();
+    if name.is_empty() {
+        return Err(Failure { error: "Give the arrangement a name first.".into() });
+    }
+    let look = icons::read().map_err(|_| Failure { error: NO_DESKTOP.into() })?;
+    let mut kept = shared.icons.lock().unwrap();
+    kept.saved.retain(|(other, _)| *other != name);
+    kept.saved.push((name, look));
+    let _ = shared.settings.set("icons", &serde_json::to_string(&*kept).unwrap_or_default());
+    drop(kept);
+    let _ = app.emit("changed", ());
+    Ok(())
+}
+
+/// Puts the icons where a saved arrangement has them. `number` counts the arrangements from 0, in the order they are shown.
+#[tauri::command(async)]
+fn icons_use(number: usize, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    change_icons(&shared, &app, |kept| kept.saved.get(number).map_or(Err(()), |(_, look)| icons::apply(look)))
+}
+
+#[tauri::command(async)]
+fn icons_forget(number: usize, app: AppHandle, shared: State<Shared>) {
+    let mut kept = shared.icons.lock().unwrap();
+    if number < kept.saved.len() {
+        kept.saved.remove(number);
+    }
+    let _ = shared.settings.set("icons", &serde_json::to_string(&*kept).unwrap_or_default());
+    drop(kept);
+    let _ = app.emit("changed", ());
+}
+
+/// Puts everything back as it was before this app first changed the desktop's icons: size, places, whether they show, and the pictures of shortcuts.
+#[tauri::command(async)]
+fn icons_back(app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let mut kept = shared.icons.lock().unwrap();
+    let Some(before) = kept.before.as_ref() else { return Ok(()) };
+    let mut done = icons::apply(&before.look);
+    for (shortcut, from, number) in &before.pictures {
+        if shortcut.is_file() {
+            done = done.and(icons::set_picture(shortcut, from, *number));
+        }
+    }
+    // Kept until all of it worked, so that it can be tried again.
+    if done.is_ok() {
+        kept.before = None;
+        let _ = shared.settings.set("icons", &serde_json::to_string(&*kept).unwrap_or_default());
+    }
+    drop(kept);
+    let _ = app.emit("changed", ());
+    done.map_err(|_| Failure { error: NO_DESKTOP.into() })
+}
+
+/// Asks for a picture and gives it to a shortcut on the desktop.
+#[tauri::command(async)]
+fn shortcut_picture(shortcut: String, window: tauri::WebviewWindow, shared: State<Shared>) -> Result<(), Failure> {
+    let app = window.app_handle();
+    let shortcut = PathBuf::from(shortcut);
+    // Only shortcuts in this person's own Desktop folder.
+    if !icons::shortcuts().contains(&shortcut) {
+        return Err(Failure { error: "That shortcut is not on the desktop any more.".into() });
+    }
+    let picked = app.dialog().file().set_parent(&window).add_filter("Pictures and icons", &["ico", "png", "jpg", "jpeg", "bmp", "gif", "webp"]).blocking_pick_file();
+    let Some(picture) = picked.and_then(|p| p.into_path().ok()) else { return Ok(()) };
+    let cannot = || Failure { error: "Windows could not use that picture.".into() };
+    let icon = if picture.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("ico")) {
+        picture
+    } else {
+        // Windows takes icon files only, so other pictures are made into one, kept with the app's own files.
+        let folder = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(shared.name).join("icons");
+        std::fs::create_dir_all(&folder).map_err(|_| cannot())?;
+        let icon = folder.join(shortcut.file_stem().unwrap_or_default()).with_extension("ico");
+        icons::make_icon(&picture, &icon).map_err(|_| cannot())?;
+        icon
+    };
+    let was = icons::picture_of(&shortcut).map_err(|_| cannot())?;
+    change_icons(&shared, app, |kept| {
+        let pictures = &mut kept.before.as_mut().ok_or(())?.pictures;
+        if !pictures.iter().any(|(other, _, _)| *other == shortcut) {
+            pictures.push((shortcut.clone(), was.0, was.1));
+        }
+        icons::set_picture(&shortcut, &icon.to_string_lossy(), 0)
+    })
+}
+
 /// The programs that have a window open now, to choose one from.
 #[tauri::command(async)]
 fn programs() -> Vec<String> {
@@ -863,6 +1038,7 @@ fn main() {
                 followed: Mutex::default(),
                 open_before: Mutex::default(),
                 rules: Mutex::default(),
+                icons: Mutex::default(),
                 muted_before: AtomicBool::new(false),
                 library: Mutex::default(),
                 library_file: Store::new(name, "wallpapers"),
@@ -898,7 +1074,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule])
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {
