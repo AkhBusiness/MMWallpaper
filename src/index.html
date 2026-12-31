@@ -9,9 +9,23 @@
 <body>
 <main>
   <h1 class="row"><img src="common/icon.svg" alt="" width="32" height="32">MMWallpaper</h1>
-  <p class="muted">Choose a video for a screen. It plays behind the desktop icons, without sound.</p>
+  <p class="muted">A video plays behind the desktop icons of its screen, without sound.</p>
   <ul id="screens"></ul>
   <p id="message" class="error" role="status" hidden></p>
+
+  <section>
+    <div class="row between">
+      <h2>Your wallpapers</h2>
+      <button id="addBtn">Add videos</button>
+    </div>
+    <div id="target" class="row" hidden>
+      <span class="muted">A click puts the video on</span>
+      <div id="targets" class="row" role="group"></div>
+    </div>
+    <p id="empty" class="muted">Videos that you add or choose are kept here. Click one to use it.</p>
+    <ul id="tiles"></ul>
+  </section>
+
   <p class="muted hint">The videos go on playing when you close this window. To pause them or to quit, use the MMWallpaper icon near the clock.</p>
 </main>
 <footer>

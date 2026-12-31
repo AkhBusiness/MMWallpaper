@@ -10,5 +10,10 @@ window.api = {
   chooseVideo: (screen) => call('choose_video', { screen }),
   reset: (screen) => call('reset', { screen }),
   setAutostart: (on) => call('set_autostart', { on }),
+  addVideos: () => call('add_videos'),
+  removeVideo: (file) => call('remove_video', { file }),
+  useVideo: (file, screen) => call('use_video', { file, screen }),
+  // Gives the bytes of a JPEG.
+  picture: (file) => call('picture', { file }),
   onChanged: (fn) => window.__TAURI__.event.listen('changed', () => fn())
 }

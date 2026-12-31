@@ -11,6 +11,7 @@ This is an early version. What comes next is in [ROADMAP.md](ROADMAP.md).
 - You choose a video for a screen, and it plays behind the desktop icons
 - With several screens, each one can have its own video, and the list shows which video is on which screen
 - A video repeats, without sound, and fills its screen
+- **Your wallpapers** keeps the videos you add or choose, each with a small picture. One click puts a video on a screen
 - **Reset old background** takes the video away from a screen
 - The videos go on when you close the window. The MMWallpaper icon near the clock opens the window again, and its menu has **Pause**, **Play** and **Quit**
 - Your videos are remembered for the next time

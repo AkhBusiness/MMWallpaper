@@ -1,14 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod thumbs;
 mod wallpaper;
 mod watch;
 
-use pmm_common::settings::Settings;
+use pmm_common::{settings::Settings, store::Store};
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -19,6 +20,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    ipc::Response,
     AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, Wry,
 };
 use tauri_plugin_dialog::DialogExt;
@@ -60,6 +62,11 @@ struct Shared {
     name: &'static str,
     /// The chosen videos, by the `id` of their screen. They are kept in the settings file.
     videos: Mutex<HashMap<String, Video>>,
+    /// "Your wallpapers": the videos that were added or chosen, oldest first. They are kept in a file of their own.
+    library: Mutex<Vec<PathBuf>>,
+    library_file: Store,
+    /// The folder of their small pictures.
+    pictures: PathBuf,
     /// Paused by hand, from the icon near the clock.
     paused: AtomicBool,
     /// What the watcher saw last.
@@ -103,8 +110,20 @@ impl Shared {
         let _ = self.settings.set("videos", &serde_json::to_string(&files).unwrap_or_default());
     }
 
+    /// Adds videos to "Your wallpapers". A video that is there already stays where it is.
+    fn add_to_library(&self, files: impl IntoIterator<Item = PathBuf>) {
+        let mut library = self.library.lock().unwrap();
+        for file in files {
+            if !library.contains(&file) {
+                library.push(file);
+            }
+        }
+        let _ = self.library_file.save(&serde_json::json!(*library));
+    }
+
     /// Takes the videos of the last time out of the settings file. `sync` starts them.
     fn load(&self) {
+        *self.library.lock().unwrap() = serde_json::from_value(self.library_file.load()).unwrap_or_default();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let mut videos = self.videos.lock().unwrap();
         for (screen, file) in files {
@@ -165,15 +184,30 @@ struct Row {
 
 #[derive(Serialize)]
 struct Shown {
+    file: String,
     name: String,
     stage: &'static str,
     paused: Option<&'static str>,
 }
 
+/// One of "Your wallpapers", for the page.
+#[derive(Serialize)]
+struct Item {
+    file: String,
+    name: String,
+    /// The file was deleted or moved, or its drive is not connected.
+    missing: bool,
+}
+
 #[derive(Serialize)]
 struct Everything {
     screens: Vec<Row>,
+    library: Vec<Item>,
     autostart: bool,
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 #[tauri::command]
@@ -183,7 +217,8 @@ fn state(shared: State<Shared>) -> Everything {
         .into_iter()
         .map(|screen| {
             let video = videos.get(&screen.id).map(|video| Shown {
-                name: video.file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                file: video.file.to_string_lossy().into_owned(),
+                name: name_of(&video.file),
                 stage: match video.stage {
                     Stage::Waiting | Stage::Opening => "opening",
                     Stage::Playing => "playing",
@@ -196,7 +231,9 @@ fn state(shared: State<Shared>) -> Everything {
             Row { screen, video }
         })
         .collect();
-    Everything { screens, autostart: autostart::is_on(shared.name) }
+    let library = shared.library.lock().unwrap();
+    let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), missing: !file.is_file() }).collect();
+    Everything { screens, library, autostart: autostart::is_on(shared.name) }
 }
 
 /// The kinds of video that Windows itself can play.
@@ -208,9 +245,56 @@ fn choose_video(screen: String, window: tauri::WebviewWindow, shared: State<Shar
     let app = window.app_handle();
     let picked = app.dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_file();
     let Some(file) = picked.and_then(|p| p.into_path().ok()) else { return };
+    shared.add_to_library([file.clone()]);
     shared.videos.lock().unwrap().insert(screen, Video { file, stage: Stage::Waiting, tries: 0 });
     shared.save();
     shared.sync(app);
+}
+
+/// Asks for videos and adds them to "Your wallpapers".
+#[tauri::command(async)]
+fn add_videos(window: tauri::WebviewWindow, shared: State<Shared>) {
+    let app = window.app_handle();
+    let picked = app.dialog().file().set_parent(&window).add_filter("Videos", &VIDEOS).blocking_pick_files();
+    shared.add_to_library(picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()));
+    let _ = app.emit("changed", ());
+}
+
+/// Takes a video out of "Your wallpapers". The file itself stays, and so does a screen that plays it.
+#[tauri::command(async)]
+fn remove_video(file: String, app: AppHandle, shared: State<Shared>) {
+    let file = PathBuf::from(file);
+    let mut library = shared.library.lock().unwrap();
+    library.retain(|other| *other != file);
+    let _ = shared.library_file.save(&serde_json::json!(*library));
+    drop(library);
+    thumbs::forget(&file, &shared.pictures);
+    let _ = app.emit("changed", ());
+}
+
+const NOT_IN_LIST: &str = "That video is not in your list any more.";
+
+/// Plays one of "Your wallpapers" behind the icons of one screen.
+#[tauri::command(async)]
+fn use_video(file: String, screen: String, app: AppHandle, shared: State<Shared>) -> Result<(), Failure> {
+    let file = PathBuf::from(file);
+    if !shared.library.lock().unwrap().contains(&file) {
+        return Err(Failure { error: NOT_IN_LIST.into() });
+    }
+    shared.videos.lock().unwrap().insert(screen, Video { file, stage: Stage::Waiting, tries: 0 });
+    shared.save();
+    shared.sync(&app);
+    Ok(())
+}
+
+/// The small picture of one of "Your wallpapers", as a JPEG.
+#[tauri::command(async)]
+fn picture(file: String, shared: State<Shared>) -> Result<Response, Failure> {
+    let file = PathBuf::from(file);
+    if !shared.library.lock().unwrap().contains(&file) {
+        return Err(Failure { error: NOT_IN_LIST.into() });
+    }
+    thumbs::jpeg(&file, &shared.pictures).map(Response::new).ok_or_else(|| Failure { error: "Windows has no picture for this video.".into() })
 }
 
 /// Takes the video away from one screen, which shows its old background again.
@@ -322,6 +406,9 @@ fn main() {
                 settings: Settings::new(name),
                 name,
                 videos: Mutex::default(),
+                library: Mutex::default(),
+                library_file: Store::new(name, "wallpapers"),
+                pictures: std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(name).join("pictures"),
                 paused: AtomicBool::new(false),
                 seen: Mutex::default(),
                 syncing: Mutex::default(),
@@ -343,7 +430,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart])
+        .invoke_handler(tauri::generate_handler![state, choose_video, reset, set_autostart, add_videos, remove_video, use_video, picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {
