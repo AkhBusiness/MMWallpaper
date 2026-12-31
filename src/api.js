@@ -22,6 +22,8 @@ window.api = {
   setWidget: (screen, kind, change, keep = true) => call('set_widget', { screen, kind, ...change, keep }),
   // `change` has one of `fit`, `sound`, `volume` and `speed`. `keep` is false while a slider is being moved.
   setOptions: (place, change, keep = true) => call('set_options', { place, ...change, keep }),
+  // The effects and colors of a picture. `change` has the ones to change, by name.
+  setLook: (file, change, keep = true) => call('set_look', { file, change, keep }),
   setTurns: (place, minutes, random) => call('set_turns', { place, minutes, random }),
   // `change` has `at` ("08:30") or `program`, and `file` and `place`.
   addChange: (change) => call('add_change', change),

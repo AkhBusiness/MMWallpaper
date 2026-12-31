@@ -44,6 +44,12 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 #resetBtn { width: 100%; margin-top: 14px; }
 .pick { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
 .pick > span:first-child { flex: 0 0 52px; }
+/* A picture's effects and colors: a slider for each. */
+#lookBox:not([hidden]) { display: flex; flex-direction: column; gap: 5px; }
+#lookBox h3 { margin: 6px 0 1px; font-size: 13px; font-weight: 600; }
+.slide > span:first-child { flex-basis: 70px; font-size: 13px; }
+.slide input { flex: 1; min-width: 0; }
+#plainBtn { margin-top: 6px; }
 
 #tiles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
 #tiles li { position: relative; min-width: 0; }

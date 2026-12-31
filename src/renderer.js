@@ -76,12 +76,12 @@ const WHY = {
 function words(video) {
   if (!video) return ['Old background', 'muted']
   const { name, stage, paused } = video
-  if (stage === 'failed') return [`Windows can't play ${name}. Try another video.`, 'error']
+  if (stage === 'failed') return [video.look ? `Windows can't read ${name}. Try another picture.` : `Windows can't play ${name}. Try another video.`, 'error']
   if (stage === 'blocked') return ['MMWallpaper could not reach the desktop.', 'error']
   if (stage === 'stopped') return [`${name} stopped. Put it on the screen again.`, 'error']
   if (stage === 'held') return [`Stopped ${name} for now: a rule for a program`, '']
   if (paused) return [`Paused ${name}${overAll && paused === 'covered' ? ': windows cover all screens' : WHY[paused] ?? ''}`, '']
-  if (stage === 'playing') return [`Playing ${name}`, '']
+  if (stage === 'playing') return [`${video.look ? 'Showing' : 'Playing'} ${name}`, '']
   return [`Opening ${name}…`, '']
 }
 
@@ -302,6 +302,23 @@ $('resetBtn').addEventListener('click', () => {
   const place = placeNow()
   if (place) act(place, () => api.reset(overAll ? now.screens[0].id : place))
 })
+
+// ---- Wallpapers: the effects and colors of a picture ----
+
+const LOOKS = [...document.querySelectorAll('[data-look]')]
+// The sliders go from 0 or -100 to 100, the app counts from 0 or -1 to 1. Only the hue is in degrees on both sides.
+const lookOf = (slider) => (slider.dataset.look === 'hue' ? Number(slider.value) : slider.value / 100)
+const sliderAt = (slider, look) => Math.round(slider.dataset.look === 'hue' ? look.hue : look[slider.dataset.look] * 100)
+function setLook(change, keep) {
+  const file = chosenRow()?.video?.file
+  if (file) api.setLook(file, change, keep).then(() => keep && refresh())
+}
+for (const slider of LOOKS) {
+  slider.setAttribute('aria-label', slider.previousElementSibling.textContent)
+  slider.addEventListener('input', () => setLook({ [slider.dataset.look]: lookOf(slider) }, false))
+  slider.addEventListener('change', () => setLook({ [slider.dataset.look]: lookOf(slider) }, true))
+}
+$('plainBtn').addEventListener('click', () => setLook(Object.fromEntries(LOOKS.map((slider) => [slider.dataset.look, 0])), true))
 
 // ---- Widgets ----
 
@@ -559,7 +576,7 @@ function update() {
   const place = placeNow()
   if (row) {
     $('panelTitle').textContent = overAll ? 'All screens together' : label(row)
-    $('panelSize').textContent = overAll ? 'One video over all of them' : `${row.main ? 'Main · ' : ''}${row.width} × ${row.height}`
+    $('panelSize').textContent = overAll ? 'One wallpaper over all of them' : `${row.main ? 'Main · ' : ''}${row.width} × ${row.height}`
     const [text, kind] = words(row.video)
     $('panelState').textContent = text
     $('panelState').className = `small ${kind}`
@@ -570,7 +587,16 @@ function update() {
     const page = Boolean(row.video?.page)
     $('fitLine').hidden = page
     $('speedLine').hidden = page
-    $('volume').hidden = page
+    // A picture makes no sound. It has effects and colors of its own.
+    const look = row.video?.look
+    $('soundLine').hidden = Boolean(look)
+    $('volume').hidden = page || Boolean(look)
+    $('lookBox').hidden = !look
+    if (look) {
+      // Not the one that is being moved: the app's answer would pull it back a step.
+      for (const slider of LOOKS) if (document.activeElement !== slider) slider.value = sliderAt(slider, look)
+      $('plainBtn').disabled = LOOKS.every((slider) => sliderAt(slider, look) === 0)
+    }
     $('fit').value = row.options.fit
     $('sound').checked = row.options.sound
     $('volume').disabled = !row.options.sound

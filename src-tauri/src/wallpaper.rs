@@ -114,7 +114,7 @@ pub enum Event {
 }
 
 /// Told the place and what happened there. A place is a screen's `id`, or `ALL`.
-type Notify = Arc<dyn Fn(&str, Event) + Send + Sync>;
+pub(crate) type Notify = Arc<dyn Fn(&str, Event) + Send + Sync>;
 
 /// The place of a video that lies over all screens together, as one big picture.
 pub const ALL: &str = "*";
@@ -613,14 +613,14 @@ impl Drop for Player {
 
 /// The part of the video that a screen shows, from 0 to 1, and where on that screen, in pixels.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Piece {
-    from: MFVideoNormalizedRect,
-    to: RECT,
+pub(crate) struct Piece {
+    pub(crate) from: MFVideoNormalizedRect,
+    pub(crate) to: RECT,
 }
 
 /// Lays a video over a place, which is all of these screens together, and says for each screen which
 /// part of the video it shows and where. Nothing for a screen that the video does not reach.
-fn pieces(video: (u32, u32), fit: Fit, screens: &[Screen]) -> Vec<Option<Piece>> {
+pub(crate) fn pieces(video: (u32, u32), fit: Fit, screens: &[Screen]) -> Vec<Option<Piece>> {
     // The place: the smallest rectangle around all screens.
     let left = screens.iter().map(|s| s.left).min().unwrap_or(0) as f64;
     let top = screens.iter().map(|s| s.top).min().unwrap_or(0) as f64;
@@ -671,7 +671,7 @@ fn pieces(video: (u32, u32), fit: Fit, screens: &[Screen]) -> Vec<Option<Piece>>
 }
 
 /// The screen as the graphics cards know it. A PC can have more than one card.
-unsafe fn output_of(screen: &Screen) -> Option<IDXGIOutput> {
+pub(crate) unsafe fn output_of(screen: &Screen) -> Option<IDXGIOutput> {
     let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
     (0..).map_while(|i| factory.EnumAdapters1(i).ok()).flat_map(|adapter| (0..).map_while(move |i| adapter.EnumOutputs(i).ok())).find(|output| {
         output.GetDesc().is_ok_and(|d| String::from_utf16_lossy(&d.DeviceName).trim_end_matches('\0') == screen.id)
@@ -696,7 +696,7 @@ pub unsafe fn desktop() -> windows::core::Result<(HWND, Option<HWND>)> {
 }
 
 /// Makes the window for the video on this screen, between the desktop's background and its icons.
-unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
+pub(crate) unsafe fn desktop_window(screen: &Screen) -> windows::core::Result<HWND> {
     let (parent, icons) = desktop()?;
     let class = w!("MMWallpaper.Video");
     let module = GetModuleHandleW(None)?;

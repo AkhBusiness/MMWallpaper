@@ -17,7 +17,7 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.8.0 | Desktop icons: their size, saved arrangements that can be put back, hide them, another picture for a shortcut. With a way to put everything back as it was. | Done |
 | 0.9.0 | The window in order: five tabs (Wallpapers, Widgets, Changes and rules, Desktop icons, Settings), a picture of the screens, and dragging a video onto a screen. Drop video files on the window to add them. | Done |
 | 0.10.0 | Web pages as a background, from a file or a link. They react to the mouse. | Built, waiting for the owner's test |
-| 0.11.0 | Scenes, part 1: a picture that moves, with effects such as rain, snow, light and waves. Change its colors. | Planned |
+| 0.11.0 | Scenes, part 1: a picture that moves, with effects such as rain, snow, light and waves. Change its colors. | Built, waiting for the owner's test |
 | 0.12.0 | Scenes, part 2: scenes that react to music and to the mouse, and 3D scenes | Planned |
 | 0.13.0 | Editor, part 1: make a scene from a picture with layers and effects, and save it | Planned |
 | 0.14.0 | Editor, part 2: particles (rain, sparks, smoke), small scripts inside a scene, save a scene as a video or GIF | Planned |

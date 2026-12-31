@@ -1,6 +1,6 @@
 [package]
 name = "mmwallpaper"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 publish = false
 
@@ -26,6 +26,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_DirectComposition",
     "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dxgi",
