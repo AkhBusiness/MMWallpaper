@@ -60,6 +60,18 @@ window.api = {
   // The weather widget: the places that have a name, and choosing one of them or the measure.
   weatherFind: (name) => call('weather_find', { name }),
   weatherSet: (change) => call('weather_set', { place: null, fahrenheit: null, ...change }),
+  // Themes: the list with how Windows looks now, using one (`parts` says which of its parts), putting
+  // Windows' look back, removing, bringing one in from a file, saving one as a file, and making one.
+  themesState: () => call('themes_state'),
+  themeUse: (id, parts) => call('theme_use', { id, parts }),
+  themeBack: () => call('theme_back'),
+  themeRemove: (id) => call('theme_remove', { id }),
+  themeBring: (file = null) => call('theme_bring', { file }),
+  themeExport: (id, to = null) => call('theme_export', { id, to }),
+  themeSave: (asked) => call('theme_save', { asked }),
+  pickIcon: () => call('pick_icon'),
+  pickPointers: () => call('pick_pointers'),
+  pointerFiles: (files) => call('pointer_files', { files }),
   onChanged: (fn) => listen('changed', () => fn()),
   // A picture of a web page was taken and can be fetched now.
   onPictured: (fn) => listen('pictured', () => fn()),

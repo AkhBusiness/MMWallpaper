@@ -13,6 +13,7 @@
     <button role="tab" data-tab="wallpapers">Wallpapers</button>
     <button role="tab" data-tab="editor">Editor</button>
     <button role="tab" data-tab="widgets">Widgets</button>
+<button role="tab" data-tab="themes">Themes</button>
     <button role="tab" data-tab="changes">Changes and rules</button>
     <button role="tab" data-tab="icons">Desktop icons</button>
     <button role="tab" data-tab="settings">Settings</button>
@@ -226,6 +227,79 @@
     <p id="stageTip" class="muted small">Drag a widget to its place on the screen.</p>
   </div>
 
+  <div id="tab-themes" class="page" role="tabpanel" hidden>
+    <p class="muted small">A theme sets a wallpaper, the widgets, and the look of Windows: its color, dark or light, the icons of This PC and the Recycle Bin, the mouse pointers, and where the taskbar's buttons sit.</p>
+    <div id="thBar" class="row" role="toolbar" aria-label="Themes">
+      <button id="thBring" title="Take a theme from a file that ends in .mmtheme">Bring in a theme</button>
+      <button id="thNew" aria-expanded="false" title="Make a theme from your wallpaper, your widgets and how Windows looks now">Save my look as a theme</button>
+      <button id="thBack" title="Make Windows look as it did before the first theme: color, dark or light, icons, pointers and taskbar">Put everything back</button>
+    </div>
+    <p id="thPretend" class="muted small" hidden>This copy is for testing: it changes a pretended Windows, not the real one.</p>
+    <form id="thForm" hidden>
+      <div class="row">
+        <input id="thFormName" type="text" placeholder="Name of the theme" aria-label="Name of the theme" dir="auto" spellcheck="false" autocomplete="off" maxlength="60">
+        <select id="thFormScreen" aria-label="The screen whose wallpaper and widgets are taken"></select>
+      </div>
+      <label class="check"><input type="checkbox" id="thWantWallpaper" checked><span>Wallpaper of this screen</span></label>
+      <label class="check"><input type="checkbox" id="thWantWidgets" checked><span>Widgets of this screen, with their designs</span></label>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="thWantColor" checked><span>Windows color</span></label>
+        <input id="thFormColor" type="color" aria-label="Windows color">
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="thWantDark" checked><span>Dark or light</span></label>
+        <select id="thFormDark" aria-label="Dark or light"><option value="dark">Dark</option><option value="light">Light</option></select>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="thWantTaskbar" checked><span>Taskbar buttons</span></label>
+        <select id="thFormTaskbar" aria-label="Where the taskbar's buttons sit"><option value="left">at the left</option><option value="middle">in the middle</option></select>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="thWantIcons"><span>Icons</span></label>
+        <button type="button" data-icon="computer" title="Choose an icon file (.ico) for This PC">This PC</button>
+        <button type="button" data-icon="bin_empty" title="Choose an icon file (.ico) for the empty Recycle Bin">Recycle Bin, empty</button>
+        <button type="button" data-icon="bin_full" title="Choose an icon file (.ico) for the full Recycle Bin">Recycle Bin, full</button>
+        <span id="thIconsSaid" class="muted small"></span>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="thWantPointers"><span>Mouse pointers</span></label>
+        <button type="button" id="thPickPointers" title="Choose pointer files (.cur, .ani). Each is taken by its name, such as arrow, hand, busy or text.">Choose pointer files</button>
+        <span id="thPointersSaid" class="muted small"></span>
+      </div>
+      <div class="row">
+        <button class="primary">Save the theme</button>
+        <button type="button" id="thFormCancel">Cancel</button>
+      </div>
+    </form>
+    <div id="thBody">
+      <div id="thSide">
+        <h3>Your themes</h3>
+        <p id="thNone" class="muted small">None yet. Save your look as a theme, or bring one in.</p>
+        <ul id="thList" class="thTiles"></ul>
+        <h3>Ready-made</h3>
+        <ul id="thReady" class="thTiles"></ul>
+      </div>
+      <div id="thMain" hidden>
+        <div class="row">
+          <button id="thUse" class="primary">Use this theme</button>
+          <button id="thExport" title="Save this theme as one file, to hand it to somebody">Save as a file</button>
+          <button id="thRemove">Remove</button>
+          <strong id="thName" dir="auto"></strong>
+        </div>
+        <div id="thPreview" role="img" aria-label="A small picture of a desktop with this theme">
+          <div id="thPrClock" hidden>9:59</div>
+          <div id="thPrIcons" hidden><span>This PC</span><span>Recycle Bin</span></div>
+          <div id="thPrPointer" hidden></div>
+          <div id="thPrBar"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <h3>This theme sets</h3>
+        <div id="thParts"></div>
+        <p class="muted small">Untick what you want to leave as it is. The wallpaper and the widgets go on every screen.</p>
+        <p id="thSaid" class="small" role="status"></p>
+      </div>
+    </div>
+  </div>
+
   <div id="tab-changes" class="page" role="tabpanel" hidden>
     <section>
       <h2>Changes ahead</h2>
@@ -300,5 +374,6 @@
 <script src="api.js"></script>
 <script src="renderer.js"></script>
 <script src="editor.js"></script>
+<script src="themes.js"></script>
 </body>
 </html>

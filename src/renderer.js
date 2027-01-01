@@ -52,7 +52,7 @@ function placeName(place) {
 
 // ---- Tabs ----
 
-const TABS = ['wallpapers', 'editor', 'widgets', 'changes', 'icons', 'settings']
+const TABS = ['wallpapers', 'editor', 'widgets', 'themes', 'changes', 'icons', 'settings']
 
 function showTab(name) {
   if (!TABS.includes(name)) name = TABS[0]

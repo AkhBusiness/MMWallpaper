@@ -9,12 +9,14 @@ mod model;
 mod rule;
 mod scene;
 mod sound;
+mod theme;
 mod thumbs;
 mod wallpaper;
 mod web;
 mod watch;
 mod weather;
 mod widgets;
+mod winlook;
 
 use pmm_common::{settings::Settings, store::Store};
 use scene::{How, Look, Scenes};
@@ -841,6 +843,559 @@ fn remove_video(file: String, app: AppHandle, shared: State<Shared>) {
 
 const NOT_IN_LIST: &str = "That video is not in your list any more.";
 
+// ---- Themes ----
+
+impl Shared {
+    /// The folder that holds the themes, each in a folder of its own.
+    fn themes_folder(&self) -> PathBuf {
+        self.pictures.with_file_name("themes")
+    }
+
+    /// The look of Windows: the real one, or a pretended one for a copy that was made for testing.
+    fn windows(&self) -> winlook::Windows {
+        winlook::Windows::new(self.name != "MMWallpaper")
+    }
+
+    /// Where it is written down how Windows looked before the first theme.
+    fn before_file(&self) -> PathBuf {
+        self.pictures.with_file_name("windows-before.json")
+    }
+
+    /// The icons and pointers that Windows shows now come from here, so that a theme can be removed while it is in use.
+    fn in_use_folder(&self) -> PathBuf {
+        self.pictures.with_file_name("theme-in-use")
+    }
+}
+
+/// A theme, for the page.
+#[derive(Serialize)]
+struct ThemeShown {
+    id: String,
+    /// One of the three that come with the app. It can't be removed or saved as a file.
+    ready: bool,
+    #[serde(flatten)]
+    theme: theme::Theme,
+    /// Its small picture, as text for the page.
+    picture: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ThemesShown {
+    themes: Vec<ThemeShown>,
+    /// A theme has changed Windows' look, and it is written down how it was before.
+    changed: bool,
+    /// This copy was made for testing: it changes a pretended Windows, not the real one.
+    pretend: bool,
+    now: winlook::Now,
+}
+
+/// The themes that come with the app: a background the app makes by itself, a clock, and colors.
+fn ready_themes() -> Vec<(String, theme::Theme)> {
+    let with = |name: &str, kind: &str, color: &str, design: u8| {
+        let mut widgets = Chosen::default();
+        widgets.clock.on = true;
+        widgets.clock_design = design;
+        let theme = theme::Theme { name: name.into(), wallpaper: Some(theme::Wallpaper::Ready(kind.into())), widgets: Some(widgets), color: Some(color.into()), dark: Some(true), ..Default::default() };
+        (format!("ready-{kind}"), theme)
+    };
+    vec![with("Night sky", "stars", "#7f77dd", 1), with("Aurora", "aurora", "#1d9e75", 3), with("Floating dots", "dots", "#d4537e", 2)]
+}
+
+/// A theme by its name among the folders, with its folder, or one of those that come with the app.
+fn find_theme(shared: &Shared, id: &str) -> Option<(theme::Theme, Option<PathBuf>)> {
+    if let Some((_, theme)) = ready_themes().into_iter().find(|(ready, _)| ready == id) {
+        return Some((theme, None));
+    }
+    let all = shared.themes_folder();
+    theme::read(&all, id).map(|theme| (theme, Some(all.join(id))))
+}
+
+#[tauri::command(async)]
+fn themes_state(shared: State<Shared>) -> ThemesShown {
+    use base64::Engine;
+    let all = shared.themes_folder();
+    let mut themes: Vec<ThemeShown> = theme::list(&all)
+        .into_iter()
+        .map(|(id, theme)| {
+            let small = std::fs::read(all.join(&id).join(theme::PREVIEW)).ok().filter(|bytes| !bytes.is_empty() && bytes.len() <= 1024 * 1024);
+            let picture = small.map(|bytes| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)));
+            ThemeShown { id, ready: false, theme, picture }
+        })
+        .collect();
+    themes.extend(ready_themes().into_iter().map(|(id, theme)| ThemeShown { id, ready: true, theme, picture: None }));
+    let windows = shared.windows();
+    ThemesShown { themes, changed: shared.before_file().is_file(), pretend: windows.is_pretend(), now: windows.now() }
+}
+
+/// A small picture as a file that every program can show: the rows as they are, with a few numbers before them.
+fn small_picture(pixels: &[u8], wide: u32, high: u32) -> Vec<u8> {
+    let mut file = Vec::with_capacity(54 + pixels.len());
+    file.extend(b"BM");
+    file.extend((54 + pixels.len() as u32).to_le_bytes());
+    file.extend([0u8; 4]);
+    file.extend(54u32.to_le_bytes());
+    file.extend(40u32.to_le_bytes());
+    file.extend((wide as i32).to_le_bytes());
+    // A height below nothing: the first row is the top one.
+    file.extend((-(high as i32)).to_le_bytes());
+    file.extend(1u16.to_le_bytes());
+    file.extend(32u16.to_le_bytes());
+    file.extend([0u8; 24]);
+    file.extend(pixels);
+    file
+}
+
+/// Gets a theme's wallpaper ready to be used, and gives its file. The theme keeps its own copy, so
+/// the theme can be removed afterwards without the wallpaper going away.
+fn theme_wallpaper(shared: &Shared, id: &str, wallpaper: &theme::Wallpaper, folder: Option<&Path>, look: Option<Look>) -> Option<PathBuf> {
+    match wallpaper {
+        theme::Wallpaper::Link(address) => Some(PathBuf::from(address)),
+        theme::Wallpaper::Ready(kind) => {
+            let scenes = shared.scenes_folder();
+            let scene = format!("ready-{kind}");
+            let file = scenes.join(&scene).join("scene.mmscene");
+            if file.is_file() {
+                return Some(file);
+            }
+            let name = match kind.as_str() {
+                "aurora" => "Aurora",
+                "stars" => "Stars",
+                _ => "Floating dots",
+            };
+            let layer = made::Layer { name: name.into(), kind: kind.clone(), shape: 1080.0 / 1920.0, ..Default::default() };
+            let file = made::write(&scenes, Some(&scene), made::Made { name: name.into(), size: (1920, 1080), look: Look::default(), layers: vec![layer] }, &HashMap::new()).ok()?;
+            // Its small picture for "Your wallpapers": the scene, drawn once.
+            let _ = std::fs::create_dir_all(&shared.pictures);
+            let kept = thumbs::kept(&file, &shared.pictures);
+            let _ = scene::render(&file, How { speed: 1.0, ..Default::default() }, (320, 180), 1, 1.0, |_, pixels| {
+                let _ = std::fs::write(&kept, small_picture(pixels, 320, 180));
+                true
+            });
+            Some(file)
+        }
+        theme::Wallpaper::Scene => {
+            let folder = folder?;
+            let to = shared.scenes_folder().join(format!("from-{id}"));
+            theme::copy_scene(&folder.join(theme::SCENE), &to).ok()?;
+            let file = to.join("scene.mmscene");
+            let _ = std::fs::create_dir_all(&shared.pictures);
+            let _ = std::fs::copy(folder.join(theme::PREVIEW), thumbs::kept(&file, &shared.pictures));
+            file.is_file().then_some(file)
+        }
+        theme::Wallpaper::File(name) => {
+            let from = folder?.join(name);
+            let kept = shared.pictures.with_file_name("theme-wallpapers");
+            std::fs::create_dir_all(&kept).ok()?;
+            let to = kept.join(format!("{id}-{name}"));
+            let length = |file: &Path| std::fs::metadata(file).ok().map(|about| about.len());
+            if length(&from).is_none() || length(&from) != length(&to) {
+                std::fs::copy(&from, &to).ok()?;
+            }
+            if let Some(look) = look.filter(|_| theme::is_picture(name)) {
+                let mut looks = shared.looks.lock().unwrap();
+                looks.insert(to.to_string_lossy().into_owned(), look);
+                let _ = shared.settings.set("looks", &serde_json::to_string(&*looks).unwrap_or_default());
+            }
+            Some(to)
+        }
+    }
+}
+
+/// Uses a theme: its wallpaper and widgets on every screen, and Windows' look. `parts` says which of
+/// its parts are wanted. Gives what could not be done, in words for the page.
+#[tauri::command(async)]
+fn theme_use(id: String, parts: Vec<String>, app: AppHandle, shared: State<Shared>) -> Result<Vec<String>, Failure> {
+    let Some((theme, folder)) = find_theme(&shared, &id) else {
+        return Err(Failure { error: "That theme is not there any more.".into() });
+    };
+    let wanted = |part: &str| parts.iter().any(|one| one == part);
+    let mut notes: Vec<String> = Vec::new();
+    if let (true, Some(wallpaper)) = (wanted("wallpaper"), &theme.wallpaper) {
+        match theme_wallpaper(&shared, &id, wallpaper, folder.as_deref(), theme.look) {
+            Some(file) => {
+                shared.add_to_library([file.clone()]);
+                for screen in wallpaper::screens() {
+                    shared.choose(screen.id, file.clone(), &app);
+                }
+            }
+            None => notes.push("The theme's wallpaper could not be set up.".into()),
+        }
+    }
+    if let (true, Some(widgets)) = (wanted("widgets"), theme.widgets) {
+        let text = {
+            let mut chosen = shared.chosen.lock().unwrap();
+            for screen in wallpaper::screens() {
+                chosen.insert(screen.id, widgets);
+            }
+            serde_json::to_string(&*chosen).unwrap_or_default()
+        };
+        let _ = shared.settings.set("widgets", &text);
+        shared.show_widgets();
+        shared.weather_due(&app);
+    }
+
+    // Windows itself. Before the first change, it is written down how everything was.
+    let windows = shared.windows();
+    let color = theme.color.as_deref().filter(|_| wanted("color")).and_then(winlook::color);
+    let dark = theme.dark.filter(|_| wanted("dark"));
+    let taskbar = theme.taskbar.as_deref().filter(|_| wanted("taskbar"));
+    let icons = wanted("icons") && !theme.icons.is_empty();
+    let pointers = wanted("pointers") && !theme.pointers.is_empty();
+    if color.is_some() || dark.is_some() || taskbar.is_some() || icons || pointers {
+        if !windows.keep_before(&shared.before_file()) {
+            notes.push("Windows' look was left as it is, because it could not be written down first how it was.".into());
+        } else {
+            if let Some(dark) = dark {
+                windows.set_dark(dark);
+            }
+            if let Some(color) = color {
+                windows.set_color(color);
+            }
+            if let Some(place) = taskbar {
+                windows.set_taskbar(place == "middle");
+            }
+            // What Windows is to show: one of its own, or the theme's file, copied to where it can stay.
+            let in_use = shared.in_use_folder();
+            let placed = |written: &str| -> Option<String> {
+                if let Some(own) = written.strip_prefix("win:") {
+                    return Some(own.to_string());
+                }
+                std::fs::create_dir_all(&in_use).ok()?;
+                let to = in_use.join(format!("{id}-{written}"));
+                std::fs::copy(folder.as_deref()?.join(written), &to).ok()?;
+                Some(to.to_string_lossy().into_owned())
+            };
+            let mut missed = false;
+            if icons {
+                for (which, written) in &theme.icons {
+                    match placed(written) {
+                        // Nothing written means Windows' own icon, which is what it shows without a word.
+                        Some(path) if !path.is_empty() => windows.set_icon(which, &path),
+                        Some(_) => {}
+                        None => missed = true,
+                    }
+                }
+            }
+            if pointers {
+                for (which, written) in &theme.pointers {
+                    match placed(written) {
+                        Some(path) => windows.set_pointer(which, &path),
+                        None => missed = true,
+                    }
+                }
+            }
+            if missed {
+                notes.push("Some of the theme's icons or pointers could not be copied, and were left as they are.".into());
+            }
+            windows.tell(winlook::Told { colors: color.is_some() || dark.is_some(), icons, pointers, taskbar: taskbar.is_some() });
+        }
+    }
+    let _ = app.emit("changed", ());
+    Ok(notes)
+}
+
+/// Puts Windows' look back as it was before the first theme. Says whether there was anything to put back.
+#[tauri::command(async)]
+fn theme_back(shared: State<Shared>) -> bool {
+    let back = shared.windows().put_back(&shared.before_file());
+    if back {
+        // Windows shows its own icons and pointers again: the copies are not needed any more.
+        let _ = std::fs::remove_dir_all(shared.in_use_folder());
+    }
+    back
+}
+
+#[tauri::command(async)]
+fn theme_remove(id: String, shared: State<Shared>) {
+    theme::remove(&shared.themes_folder(), &id);
+}
+
+/// Brings in a theme from a file. Without `file`, it asks for one. Gives the new theme's name among
+/// the folders, or nothing when the owner chose no file.
+#[tauri::command(async)]
+fn theme_bring(file: Option<String>, window: tauri::WebviewWindow, shared: State<Shared>) -> Result<Option<String>, Failure> {
+    let file = match file {
+        Some(file) => PathBuf::from(file),
+        None => {
+            let picked = window.app_handle().dialog().file().set_parent(&window).add_filter("Themes of MMWallpaper", &[theme::KIND]).blocking_pick_file();
+            let Some(file) = picked.and_then(|picked| picked.into_path().ok()) else { return Ok(None) };
+            file
+        }
+    };
+    if !file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case(theme::KIND)) {
+        return Err(Failure { error: theme::Wrong::NotATheme.words().into() });
+    }
+    theme::unpack(&file, &shared.themes_folder()).map(Some).map_err(|wrong| Failure { error: wrong.words().into() })
+}
+
+/// Saves a theme as one file, to hand it to somebody. Without `to`, it asks where. Gives the file
+/// that was written, or nothing when the owner chose none.
+#[tauri::command(async)]
+fn theme_export(id: String, to: Option<String>, window: tauri::WebviewWindow, shared: State<Shared>) -> Result<Option<String>, Failure> {
+    let all = shared.themes_folder();
+    let Some(theme) = theme::read(&all, &id) else {
+        return Err(Failure { error: "That theme is not there any more.".into() });
+    };
+    let to = match to {
+        Some(to) => PathBuf::from(to),
+        None => {
+            // The theme's name, without what a file's name may not have.
+            let name: String = theme.name.chars().filter(|letter| !r#"\/:*?"<>|"#.contains(*letter)).collect();
+            let asked = window.app_handle().dialog().file().set_parent(&window).add_filter("Themes of MMWallpaper", &[theme::KIND]).set_file_name(format!("{}.{}", name.trim(), theme::KIND)).blocking_save_file();
+            let Some(to) = asked.and_then(|asked| asked.into_path().ok()) else { return Ok(None) };
+            to
+        }
+    };
+    let to = if to.extension().is_some_and(|kind| kind.eq_ignore_ascii_case(theme::KIND)) { to } else { to.with_extension(theme::KIND) };
+    match theme::pack(&all.join(&id), &to) {
+        Ok(()) => Ok(Some(to.to_string_lossy().into_owned())),
+        Err(_) => {
+            let _ = std::fs::remove_file(&to);
+            Err(Failure { error: "The theme could not be saved there.".into() })
+        }
+    }
+}
+
+/// Asks for an icon file, for a theme.
+#[tauri::command(async)]
+fn pick_icon(window: tauri::WebviewWindow) -> Option<String> {
+    let picked = window.app_handle().dialog().file().set_parent(&window).add_filter("Icons", &["ico"]).blocking_pick_file();
+    picked.and_then(|picked| picked.into_path().ok()).filter(|file| file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("ico"))).map(|file| file.to_string_lossy().into_owned())
+}
+
+/// A pointer file that was chosen for a theme, with the pointer it is taken for.
+#[derive(Serialize)]
+struct PointerFile {
+    file: String,
+    name: String,
+    /// One of `winlook::POINTERS`, or nothing when its name says no pointer.
+    pointer: Option<&'static str>,
+}
+
+/// Which pointer a file is for, by its name. Sets of pointers name their files in a few common ways.
+fn pointer_for(file: &Path) -> Option<&'static str> {
+    let name: String = file.file_stem()?.to_string_lossy().to_lowercase().chars().filter(|letter| letter.is_alphanumeric()).collect();
+    let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    let is = |words: &[&str]| words.iter().any(|word| name == *word || name.ends_with(&format!("size{word}")));
+    // The more telling names first: "handwriting" is the pen, not the hand.
+    Some(if has(&["help", "question"]) {
+        "Help"
+    } else if has(&["working", "appstart", "background", "progress"]) {
+        "AppStarting"
+    } else if has(&["busy", "wait"]) {
+        "Wait"
+    } else if has(&["cross", "precision"]) {
+        "Crosshair"
+    } else if has(&["beam", "text"]) {
+        "IBeam"
+    } else if has(&["pen", "handwrit"]) {
+        "NWPen"
+    } else if has(&["unavail", "forbid", "notallowed"]) || is(&["no"]) {
+        "No"
+    } else if has(&["nesw", "dgn2", "diagonal2"]) {
+        "SizeNESW"
+    } else if has(&["nwse", "dgn1", "diagonal1"]) {
+        "SizeNWSE"
+    } else if has(&["vert"]) || is(&["ns"]) {
+        "SizeNS"
+    } else if has(&["horz", "horiz"]) || is(&["we", "ew"]) {
+        "SizeWE"
+    } else if has(&["move", "sizeall"]) {
+        "SizeAll"
+    } else if has(&["alternate", "uparrow"]) || is(&["up"]) {
+        "UpArrow"
+    } else if has(&["link", "hand"]) {
+        "Hand"
+    } else if has(&["arrow", "normal", "pointer", "default"]) {
+        "Arrow"
+    } else {
+        return None;
+    })
+}
+
+/// Asks for pointer files, for a theme, and says which pointer each is taken for.
+#[tauri::command(async)]
+fn pick_pointers(window: tauri::WebviewWindow) -> Vec<PointerFile> {
+    let picked = window.app_handle().dialog().file().set_parent(&window).add_filter("Mouse pointers", &["cur", "ani"]).blocking_pick_files();
+    let files: Vec<PathBuf> = picked.unwrap_or_default().into_iter().filter_map(|picked| picked.into_path().ok()).collect();
+    pointer_files(files.iter().map(|file| file.to_string_lossy().into_owned()).collect())
+}
+
+/// Says for each of these pointer files which pointer it is taken for.
+#[tauri::command(async)]
+fn pointer_files(files: Vec<String>) -> Vec<PointerFile> {
+    let is_pointer = |file: &PathBuf| file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cur") || kind.eq_ignore_ascii_case("ani"));
+    files
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(is_pointer)
+        .map(|file| PointerFile { name: file.file_name().unwrap_or_default().to_string_lossy().into_owned(), pointer: pointer_for(&file), file: file.to_string_lossy().into_owned() })
+        .collect()
+}
+
+/// What Windows writes for an icon or a pointer, with the names of folders written out.
+fn written_out(written: &str) -> String {
+    let mut out = String::new();
+    let mut rest = written;
+    while let Some(start) = rest.find('%') {
+        let Some(length) = rest[start + 1..].find('%') else { break };
+        out.push_str(&rest[..start]);
+        let name = &rest[start + 1..start + 1 + length];
+        match std::env::var(name) {
+            Ok(folder) => out.push_str(&folder),
+            Err(_) => out.push_str(&rest[start..start + length + 2]),
+        }
+        rest = &rest[start + length + 2..];
+    }
+    out + rest
+}
+
+/// Takes what Windows shows now for an icon or a pointer into a theme that is being made: one of
+/// Windows' own is only named, and any other file is copied into the theme's folder under `name`.
+fn theme_takes(written: &str, folder: &Path, name: &str, kinds: &[&str]) -> Option<String> {
+    // An icon may be written with the number of a picture in its file after it.
+    let file = match written.rsplit_once(',') {
+        Some((file, number)) if number.trim().parse::<i32>().is_ok() => file,
+        _ => written,
+    };
+    let whole = PathBuf::from(written_out(file));
+    // A file in Windows' own folder is named the way that is right on every PC.
+    let own = std::env::var("SystemRoot").ok().and_then(|windows| {
+        let inside = whole.to_string_lossy().to_lowercase().strip_prefix(&format!("{}\\", windows.to_lowercase())).map(|inside| inside.len())?;
+        let text = whole.to_string_lossy();
+        Some(format!(r"%SystemRoot%\{}{}", &text[text.len() - inside..], &written[file.len()..]))
+    });
+    if let Some(own) = own.filter(|own| winlook::is_windows_own(own)) {
+        return Some(format!("win:{own}"));
+    }
+    if winlook::is_windows_own(written) {
+        return Some(format!("win:{written}"));
+    }
+    let kind = whole.extension()?.to_string_lossy().to_lowercase();
+    if !kinds.contains(&kind.as_str()) || std::fs::metadata(&whole).ok()?.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let name = format!("{name}.{kind}");
+    std::fs::copy(&whole, folder.join(&name)).ok()?;
+    Some(name)
+}
+
+/// A theme that was just made, with what could not go into it.
+#[derive(Serialize)]
+struct ThemeSaved {
+    id: String,
+    notes: Vec<String>,
+}
+
+/// What the owner chose for a new theme. A part that is missing is not in the theme.
+#[derive(Deserialize)]
+struct ThemeAsked {
+    name: String,
+    /// The screen whose wallpaper and widgets are taken.
+    screen: String,
+    wallpaper: bool,
+    widgets: bool,
+    color: Option<String>,
+    dark: Option<bool>,
+    taskbar: Option<String>,
+    /// The icons, by the names in `winlook::ICONS`: a file that was chosen, or nothing for what Windows shows now.
+    icons: Option<HashMap<String, String>>,
+    /// The pointer files that were chosen. None at all means what Windows shows now.
+    pointers: Option<Vec<String>>,
+    /// The small picture of the theme, as text.
+    picture: String,
+}
+
+/// Makes a theme from how things are now, and from what the owner chose in the form.
+#[tauri::command(async)]
+fn theme_save(asked: ThemeAsked, shared: State<Shared>) -> Result<ThemeSaved, Failure> {
+    const FAILED: &str = "The theme could not be saved.";
+    let failed = || Failure { error: FAILED.into() };
+    let all = shared.themes_folder();
+    std::fs::create_dir_all(&all).map_err(|_| failed())?;
+    let (id, folder) = theme::new_folder(&all).map_err(|_| failed())?;
+    let mut notes: Vec<String> = Vec::new();
+    let mut made = theme::Theme { name: asked.name, color: asked.color, dark: asked.dark, taskbar: asked.taskbar, ..Default::default() };
+
+    if asked.wallpaper {
+        let file = {
+            let videos = shared.videos.lock().unwrap();
+            videos.get(ALL).or_else(|| videos.get(&asked.screen)).map(|video| video.file.clone())
+        };
+        match file {
+            None => notes.push("This screen has no wallpaper of MMWallpaper, so the theme has none.".into()),
+            Some(file) if is_link(&file) => made.wallpaper = Some(theme::Wallpaper::Link(file.to_string_lossy().into_owned())),
+            Some(file) if is_page(&file) => notes.push("A web page from a file can't go into a theme, so the theme has no wallpaper.".into()),
+            Some(file) if made::is_scene(&file) => match file.parent().map(|scene| theme::copy_scene(scene, &folder.join(theme::SCENE))) {
+                Some(Ok(())) => made.wallpaper = Some(theme::Wallpaper::Scene),
+                _ => notes.push("The scene could not be copied into the theme.".into()),
+            },
+            Some(file) => {
+                let kind = file.extension().map(|kind| kind.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let name = format!("wallpaper.{kind}");
+                if std::fs::copy(&file, folder.join(&name)).is_ok() {
+                    made.look = shared.looks.lock().unwrap().get(&*file.to_string_lossy()).copied();
+                    made.wallpaper = Some(theme::Wallpaper::File(name));
+                } else {
+                    notes.push("The wallpaper could not be copied into the theme.".into());
+                }
+            }
+        }
+    }
+    if asked.widgets {
+        made.widgets = Some(shared.chosen.lock().unwrap().get(&asked.screen).copied().unwrap_or_default());
+    }
+    let windows = shared.windows();
+    if let Some(icons) = asked.icons {
+        for (which, _, _) in winlook::ICONS {
+            let taken = match icons.get(which).map(String::as_str).filter(|file| !file.is_empty()) {
+                // A file that was chosen.
+                Some(file) if Path::new(file).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("ico")) => theme_takes(file, &folder, which, &["ico"]).filter(|taken| !taken.starts_with("win:")),
+                Some(_) => None,
+                // What Windows shows now. Its own icon, which it shows without a word, is not written into the theme.
+                None => windows.icon(which).and_then(|written| theme_takes(&written, &folder, which, &["ico"])),
+            };
+            if let Some(taken) = taken {
+                made.icons.insert(which.to_string(), taken);
+            }
+        }
+        if made.icons.is_empty() {
+            notes.push("Windows shows its own icons for This PC and the Recycle Bin, so the theme sets no icons.".into());
+        }
+    }
+    if let Some(files) = asked.pointers {
+        if files.is_empty() {
+            for which in winlook::POINTERS {
+                if let Some(taken) = windows.pointer(which).and_then(|written| theme_takes(&written, &folder, &which.to_lowercase(), &["cur", "ani"])) {
+                    made.pointers.insert(which.to_string(), taken);
+                }
+            }
+        } else {
+            for file in pointer_files(files) {
+                if let Some(taken) = file.pointer.and_then(|which| theme_takes(&file.file, &folder, &which.to_lowercase(), &["cur", "ani"]).filter(|taken| !taken.starts_with("win:")).map(|taken| (which, taken))) {
+                    made.pointers.entry(taken.0.to_string()).or_insert(taken.1);
+                }
+            }
+        }
+        if made.pointers.is_empty() {
+            notes.push("No mouse pointers could be taken, so the theme sets none.".into());
+        }
+    }
+    if let Some(small) = from_text(&asked.picture).filter(|small| !small.is_empty() && small.len() <= 1024 * 1024) {
+        let _ = std::fs::write(folder.join(theme::PREVIEW), small);
+    }
+    let made = made.tidy();
+    if made.is_empty() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err(Failure { error: notes.first().cloned().unwrap_or_else(|| "Choose at least one thing for the theme to set.".into()) });
+    }
+    if theme::write(&folder, &made).is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return Err(failed());
+    }
+    Ok(ThemeSaved { id, notes })
+}
+
 // ---- The editor ----
 
 /// Asks for pictures, for a scene in the editor. Gives their files.
@@ -1581,7 +2136,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, pick_model, read_model, scene_open, scene_save, scene_programs, scene_export, weather_find, weather_set, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, themes_state, theme_use, theme_back, theme_remove, theme_bring, theme_export, theme_save, pick_icon, pick_pointers, pointer_files, pick_pictures, read_picture, pick_model, read_model, scene_open, scene_save, scene_programs, scene_export, weather_find, weather_set, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {
