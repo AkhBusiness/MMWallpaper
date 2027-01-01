@@ -61,7 +61,7 @@ precision highp float;
 #define saturate(x) clamp(x, 0.0, 1.0)
 uniform sampler2D picture;
 uniform sampler2D painted;
-uniform vec4 from, place, effects, colors, clock, more, feel, show;
+uniform vec4 from, place, effects, colors, clock, more, feel, show, turn0, turn1, turn2, lens, sun, tone;
 in vec2 at;
 out vec4 result;
 struct Corner { vec2 at; };
@@ -79,9 +79,39 @@ void main() {
 ${body}
 void main() {
   result = paint(Corner(at));
+}`,
+    // A point of a 3D model, onto the model's own sheet.
+    solid: `${start}#define look(sheet, spot) texture(sheet, spot)
+${body}
+in vec3 faced;
+in vec2 lies;
+void main() {
+  result = solid(faced, lies);
 }`
   }
 }
+
+// Where the points of a 3D model go: the same few lines as `placed` and `model_corners` on the desktop.
+// Here the model is drawn with its top in the first row, as pictures lie on the graphics card.
+const ED_MODEL_CORNERS = `#version 300 es
+layout(location = 0) in vec3 spot;
+layout(location = 1) in vec3 facing;
+layout(location = 2) in vec2 onPicture;
+uniform vec4 turn0, turn1, turn2, lens;
+out vec2 at;
+out vec3 faced;
+out vec2 lies;
+vec3 turned(vec3 way) {
+  return vec3(dot(turn0.xyz, way), dot(turn1.xyz, way), dot(turn2.xyz, way));
+}
+void main() {
+  vec3 there = turned(spot) + vec3(turn0.w, turn1.w, turn2.w);
+  float away = lens.z - there.z;
+  at = vec2(0.0);
+  faced = turned(facing);
+  lies = onPicture;
+  gl_Position = vec4(there.x * lens.x, -there.y * lens.y, -there.z * away, away);
+}`
 
 const ED_CORNERS = `#version 300 es
 out vec2 at;
@@ -109,9 +139,9 @@ async function edGl() {
   if (!gl) return null
   const programs = edPrograms(source)
   let fine = true
-  const program = (paint) => {
+  const program = (paint, corners = ED_CORNERS) => {
     const made = gl.createProgram()
-    for (const [kind, text] of [[gl.VERTEX_SHADER, ED_CORNERS], [gl.FRAGMENT_SHADER, paint]]) {
+    for (const [kind, text] of [[gl.VERTEX_SHADER, corners], [gl.FRAGMENT_SHADER, paint]]) {
       const shader = gl.createShader(kind)
       gl.shaderSource(shader, text)
       gl.compileShader(shader)
@@ -124,13 +154,16 @@ async function edGl() {
     }
     gl.linkProgram(made)
     const at = {}
-    for (const name of ['picture', 'painted', 'from', 'place', 'effects', 'colors', 'clock', 'more', 'feel', 'show']) at[name] = gl.getUniformLocation(made, name)
+    for (const name of ['picture', 'painted', 'from', 'place', 'effects', 'colors', 'clock', 'more', 'feel', 'show', 'turn0', 'turn1', 'turn2', 'lens', 'sun', 'tone']) at[name] = gl.getUniformLocation(made, name)
     return { made, at }
   }
   ed.layerer = program(programs.layer)
   ed.painter = program(programs.paint)
+  ed.solider = program(programs.solid, ED_MODEL_CORNERS)
   if (!fine) return null
-  gl.bindVertexArray(gl.createVertexArray())
+  // What flat things are drawn with: no points of their own. A 3D model brings its own.
+  ed.plain = gl.createVertexArray()
+  gl.bindVertexArray(ed.plain)
   // One white point: "the waves move everywhere", for a layer that nothing was painted on.
   ed.white = edTexture(gl)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]))
@@ -190,7 +223,159 @@ function edKindLayer(kind) {
 // Such a layer needs nothing of its own on the graphics card.
 const edKindPart = (layer) => ({ kind: true, texture: ed.white, size: null, shape: layer.shape, mask: null, maskTexture: ed.white, stale: false, version: 0 })
 
-const edLayer = (name, file) => ({ name, kind: '', amount: 0.5, shape: 1, move_x: '', move_y: '', grow: '', file, x: 0.5, y: 0.5, wide: 1, opacity: 1, hidden: false, waves: 0, brightness: 0, contrast: 0, color: 0, hue: 0, painted: null })
+// ---- 3D models ----
+
+// Reads a 3D model's file and puts it on the graphics card: its points, its triangles, and the
+// pictures that lie on it. The app hands it over as one row of bytes: the length of a note, the
+// note, then the points, the corners of the triangles, and the pictures.
+async function edModelPart(file) {
+  const gl = await edGl()
+  if (!gl) throw new Error("The preview can't be drawn with this PC's graphics.")
+  const { value, error } = await api.readModel(file)
+  if (!value) throw new Error(error ?? "The model can't be read.")
+  const bytes = value instanceof ArrayBuffer ? value : new Uint8Array(value).buffer
+  const noteLength = new DataView(bytes).getUint32(0, true)
+  const note = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, noteLength)))
+  const start = 4 + noteLength
+  const shape = gl.createVertexArray()
+  gl.bindVertexArray(shape)
+  const held = [gl.createBuffer(), gl.createBuffer()]
+  gl.bindBuffer(gl.ARRAY_BUFFER, held[0])
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(bytes, start, note.points * 8), gl.STATIC_DRAW)
+  // Each point: where it is, which way its surface faces, and where it lies on its picture.
+  for (const [at, count, from] of [[0, 3, 0], [1, 3, 12], [2, 2, 24]]) {
+    gl.enableVertexAttribArray(at)
+    gl.vertexAttribPointer(at, count, gl.FLOAT, false, 32, from)
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, held[1])
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(bytes, start + note.points * 32, note.corners), gl.STATIC_DRAW)
+  gl.bindVertexArray(ed.plain)
+  const pictures = []
+  for (const picture of note.pictures) {
+    // A picture that can't be read leaves its part in its plain color.
+    let texture = null
+    try {
+      const blob = new Blob([new Uint8Array(bytes, start + picture.at, picture.length)], { type: picture.kind })
+      // Unlike other pictures here, its colors are not multiplied by how solid they are: the model's
+      // program does that, once it knows whether the see-through part counts.
+      const how = { premultiplyAlpha: 'none' }
+      let image = await createImageBitmap(blob, how)
+      const most = 2048
+      if (Math.max(image.width, image.height) > most) {
+        const smaller = most / Math.max(image.width, image.height)
+        const [wide, high] = [Math.round(image.width * smaller), Math.round(image.height * smaller)]
+        image.close()
+        image = await createImageBitmap(blob, { ...how, resizeWidth: wide, resizeHeight: high, resizeQuality: 'high' })
+      }
+      texture = edTexture(gl)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      image.close()
+    } catch {
+      texture = null
+    }
+    pictures.push(texture)
+  }
+  const model = { shape, held, pictures, parts: note.parts, middle: note.middle, reach: note.reach }
+  return { kind: true, model, texture: ed.white, size: null, shape: 1, mask: null, maskTexture: ed.white, stale: false, version: 0 }
+}
+
+function edModelGone(gl, model) {
+  gl.deleteVertexArray(model.shape)
+  for (const buffer of model.held) gl.deleteBuffer(buffer)
+  for (const texture of model.pictures) if (texture) gl.deleteTexture(texture)
+}
+
+// A layer that is a 3D model: in the middle, turning slowly, seen a little from above.
+const edModelLayer = (file) => ({ ...edLayer(edNameOf(file), file), kind: 'model', wide: 0.45, turns: 0.2, above: 0.2 })
+
+// The numbers a model is drawn with: turned as its layer says at this moment, seen by a camera whose
+// picture has this shape, and lit from the side its layer says. Worked out as `Solid::numbers` does
+// it in `src-tauri/src/scene.rs`.
+function edModelNumbers(layer, model, seconds, wide, high) {
+  const around = layer.angle * Math.PI / 180 + seconds * layer.turns * 0.8
+  const over = layer.above * 0.6
+  const [sa, ca, so, co] = [Math.sin(around), Math.cos(around), Math.sin(over), Math.cos(over)]
+  const rows = [[ca, 0, sa], [so * sa, co, -so * ca], [-co * sa, so, co * ca]]
+  const small = 1 / model.reach
+  const turn = rows.map((row) => [row[0] * small, row[1] * small, row[2] * small, -(row[0] * model.middle[0] + row[1] * model.middle[1] + row[2] * model.middle[2]) * small])
+  const away = 3.2
+  const sees = 0.88 * Math.sqrt(away * away - 1)
+  const shape = wide / Math.max(1, high)
+  const lens = shape >= 1 ? [sees / shape, sees, away, 0] : [sees, sees * shape, away, 0]
+  const side = layer.light * 1.2
+  const from = [Math.sin(side), 0.6, Math.cos(side)]
+  const long = Math.hypot(...from)
+  return { turn, lens, sun: [from[0] / long, from[1] / long, from[2] / long, 0.3] }
+}
+
+// Draws a model by itself onto its own sheet, which has four points for every point so that edges
+// come out smooth, and evens those out. Gives the picture that came of it and the part of it that is
+// the model, to be laid onto the scene like any picture. `wide` and `high` are the layer's box.
+function edModelDraw(part, layer, seconds, wide, high) {
+  const gl = ed.gl
+  const [roomWide, roomHigh] = [edCanvas.width, edCanvas.height]
+  if (!ed.smoothed) ed.smoothed = { many: gl.createFramebuffer(), colors: gl.createRenderbuffer(), depths: gl.createRenderbuffer(), evened: gl.createFramebuffer(), texture: edTexture(gl), wide: 0, high: 0 }
+  const room = ed.smoothed
+  if (room.wide !== roomWide || room.high !== roomHigh) {
+    const four = Math.min(4, gl.getParameter(gl.MAX_SAMPLES))
+    gl.bindFramebuffer(gl.FRAMEBUFFER, room.many)
+    for (const [buffer, kind, to] of [[room.colors, gl.RGBA8, gl.COLOR_ATTACHMENT0], [room.depths, gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer)
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, four, kind, roomWide, roomHigh)
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, to, gl.RENDERBUFFER, buffer)
+    }
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, room.texture)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, roomWide, roomHigh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, room.evened)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, room.texture, 0)
+    room.wide = roomWide
+    room.high = roomHigh
+  }
+  // As large as its box, or as large as the sheet lets it be.
+  const fits = Math.min(1, room.wide / wide, room.high / high)
+  const [smallWide, smallHigh] = [Math.max(1, Math.round(wide * fits)), Math.max(1, Math.round(high * fits))]
+  const { turn, lens, sun } = edModelNumbers(layer, part.model, seconds, wide, high)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, room.many)
+  gl.viewport(0, 0, smallWide, smallHigh)
+  gl.disable(gl.BLEND)
+  gl.enable(gl.DEPTH_TEST)
+  gl.clearColor(0, 0, 0, 0)
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+  gl.useProgram(ed.solider.made)
+  gl.uniform1i(ed.solider.at.picture, 0)
+  turn.forEach((row, at) => gl.uniform4f(ed.solider.at[`turn${at}`], ...row))
+  gl.uniform4f(ed.solider.at.lens, ...lens)
+  gl.uniform4f(ed.solider.at.sun, ...sun)
+  gl.bindVertexArray(part.model.shape)
+  gl.activeTexture(gl.TEXTURE0)
+  for (const piece of part.model.parts) {
+    // Glass and the like come last: drawn over the rest, and hiding nothing themselves.
+    const through = piece.mode === 0
+    if (through) gl.enable(gl.BLEND)
+    else gl.disable(gl.BLEND)
+    gl.depthMask(!through)
+    gl.uniform4f(ed.solider.at.tone, ...piece.color)
+    gl.uniform4f(ed.solider.at.effects, piece.mode, piece.cutoff, 0, 0)
+    gl.bindTexture(gl.TEXTURE_2D, part.model.pictures[piece.picture] ?? ed.white)
+    gl.drawElements(gl.TRIANGLES, piece.count, gl.UNSIGNED_INT, piece.first * 4)
+  }
+  gl.bindVertexArray(ed.plain)
+  gl.depthMask(true)
+  gl.disable(gl.DEPTH_TEST)
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, room.many)
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, room.evened)
+  gl.blitFramebuffer(0, 0, room.wide, room.high, 0, 0, room.wide, room.high, gl.COLOR_BUFFER_BIT, gl.NEAREST)
+  // Back to the scene's sheet, and to what flat layers are drawn with.
+  gl.bindFramebuffer(gl.FRAMEBUFFER, ed.sheet.buffer)
+  gl.enable(gl.BLEND)
+  gl.useProgram(ed.layerer.made)
+  return { texture: room.texture, from: [0, 0, smallWide / room.wide, smallHigh / room.high] }
+}
+
+const edLayer = (name, file) => ({ name, kind: '', amount: 0.5, shape: 1, move_x: '', move_y: '', grow: '', turns: 0, angle: 0, above: 0, light: 0, file, x: 0.5, y: 0.5, wide: 1, opacity: 1, hidden: false, waves: 0, brightness: 0, contrast: 0, color: 0, hue: 0, painted: null })
 const edNameOf = (file) => file.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
 
 // ---- Opening and closing ----
@@ -231,6 +416,25 @@ async function edStartReady(kind) {
   edBegin(0)
 }
 
+// A new scene from a 3D model: the model before a sky of stars.
+async function edStartModel(file) {
+  if (ed.busy) return
+  ed.busy = true
+  say()
+  try {
+    const part = await edModelPart(file)
+    ed.id = null
+    ed.file = null
+    ed.doc = { name: edNameOf(file), size: [1920, 1080], look: { ...ED_PLAIN }, layers: [] }
+    ed.doc.layers.push(edKindLayer('stars'), edModelLayer(file))
+    ed.parts = [edKindPart(ed.doc.layers[0]), part]
+    edBegin(1)
+  } catch (e) {
+    say(String(e.message ?? e))
+  }
+  ed.busy = false
+}
+
 // A scene that was saved before, to change it.
 async function edOpenScene(file) {
   if (ed.busy) return
@@ -242,7 +446,7 @@ async function edOpenScene(file) {
     const parts = []
     if (!(await edGl())) throw new Error("The preview can't be drawn with this PC's graphics.")
     for (const layer of value.made.layers) {
-      const part = layer.kind ? edKindPart(layer) : await edPart(layer.file)
+      const part = layer.kind === 'model' ? await edModelPart(layer.file) : layer.kind ? edKindPart(layer) : await edPart(layer.file)
       if (layer.painted) {
         const painted = await api.readPicture(layer.painted)
         if (painted.value) {
@@ -288,6 +492,7 @@ function edClose() {
   if (ed.changed && !confirm('Close this scene without saving its last changes?')) return false
   const gl = ed.gl
   for (const part of new Set([...ed.history, ...ed.future].flatMap((then) => then.parts))) {
+    if (part.model) edModelGone(gl, part.model)
     if (part.kind) continue
     gl.deleteTexture(part.texture)
     gl.deleteTexture(part.maskTexture)
@@ -515,7 +720,10 @@ function edDraw(seconds, still) {
     const part = ed.parts[at]
     const rect = edRect(at, values)
     const [left, top, w, h] = [rect.left * wide, rect.top * high, rect.wide * wide, rect.high * high]
+    // A 3D model is drawn by itself first, and then laid on like a picture.
+    const solid = part.model ? edModelDraw(part, layer, seconds, w, h) : null
     gl.viewport(left, high - top - h, w, h)
+    set(ed.layerer, 'from', solid?.from ?? [0, 0, 1, 1])
     set(ed.layerer, 'place', [left / high, top / high, w / high, h / high])
     set(ed.layerer, 'effects', [layer.waves, ED_KINDS[layer.kind]?.[0] ?? 0, layer.amount, 0])
     set(ed.layerer, 'colors', [layer.brightness, layer.contrast, layer.color, layer.hue])
@@ -528,7 +736,7 @@ function edDraw(seconds, still) {
       part.stale = false
     }
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, part.texture)
+    gl.bindTexture(gl.TEXTURE_2D, solid?.texture ?? part.texture)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   })
 
@@ -653,13 +861,16 @@ function edShow() {
     for (const slider of document.querySelectorAll('[data-ed]')) {
       if (document.activeElement === slider) continue
       const name = slider.dataset.ed
-      slider.value = Math.round(name === 'opacity' ? (1 - layer.opacity) * 100 : name === 'hue' ? layer.hue : layer[name] * 100)
+      slider.value = Math.round(name === 'opacity' ? (1 - layer.opacity) * 100 : name === 'hue' || name === 'angle' ? layer[name] : layer[name] * 100)
     }
-    // A picture has waves, and can be painted on. What is drawn by itself has an amount.
+    // A picture has waves, and can be painted on. What is drawn by itself has an amount. A 3D model
+    // has neither: it can be turned, and lit from a side.
     const painted = Boolean(ed.parts[ed.chosen].mask)
     const drawn = Boolean(layer.kind)
+    const solid = layer.kind === 'model'
     $('edWavesLine').hidden = $('edPainted').hidden = drawn
-    $('edAmountLine').hidden = !drawn
+    $('edAmountLine').hidden = !drawn || solid
+    $('edModelBox').hidden = !solid
     $('edPainted').textContent = painted ? 'The waves move only where you painted.' : 'The waves move everywhere. Paint with the brush to keep them to one part.'
     $('edUnpaint').hidden = !painted || drawn
     // How it moves: one of the ready-made ways, or rules of your own.
@@ -684,7 +895,8 @@ function edShow() {
   $('edSave').disabled = $('edExportGo').disabled = ed.busy
   $('edTip').textContent = ed.tool === 'move'
     ? 'Drag a layer to move it, and a corner to change its size.'
-    : layer?.kind ? `"${layer.name}" is drawn by itself and can't be painted on. Choose a picture.`
+    : layer?.kind === 'model' ? `"${layer.name}" is a 3D model and can't be painted on. Choose a picture.`
+      : layer?.kind ? `"${layer.name}" is drawn by itself and can't be painted on. Choose a picture.`
       : layer ? `Paint on "${layer.name}" where its waves move. The painted part shows in a color.` : 'Choose a layer first: the brush paints where that layer\u2019s waves move.'
   edMarks()
 }
@@ -842,7 +1054,7 @@ for (const slider of document.querySelectorAll('[data-ed]')) {
     if (!layer) return
     const name = slider.dataset.ed
     const value = Number(slider.value)
-    layer[name] = name === 'opacity' ? 1 - value / 100 : name === 'hue' ? value : value / 100
+    layer[name] = name === 'opacity' ? 1 - value / 100 : name === 'hue' || name === 'angle' ? value : value / 100
   }
   slider.addEventListener('input', put)
   slider.addEventListener('change', () => {
@@ -892,6 +1104,34 @@ $('edAdd').addEventListener('click', async () => {
   }
   ed.busy = false
   edShow()
+})
+
+// Puts a 3D model on top, as a new layer. Gives whether it could be read.
+async function edAddModel(file) {
+  if (ed.busy || !ed.doc) return false
+  ed.busy = true
+  say()
+  let fine = false
+  try {
+    const part = await edModelPart(file)
+    ed.doc.layers.push(edModelLayer(file))
+    ed.parts.push(part)
+    ed.chosen = ed.doc.layers.length - 1
+    ed.tool = 'move'
+    edCommit()
+    fine = true
+  } catch (e) {
+    say(String(e.message ?? e))
+  }
+  ed.busy = false
+  edShow()
+  return fine
+}
+
+$('edAddModel').addEventListener('click', async () => {
+  if (ed.busy || !ed.doc) return
+  const { value } = await api.pickModel()
+  if (value) edAddModel(value)
 })
 
 // Something that moves by itself is added from a list: particles, or a whole background.
@@ -1073,6 +1313,11 @@ for (const tile of document.querySelectorAll('[data-ready]')) tile.addEventListe
 $('edOther').addEventListener('click', async () => {
   const { value } = await api.pickPictures()
   if (value?.length) edStartFrom(value[0])
+})
+
+$('edOtherModel').addEventListener('click', async () => {
+  const { value } = await api.pickModel()
+  if (value) edStartModel(value)
 })
 
 addEventListener('tab', () => {

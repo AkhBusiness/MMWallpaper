@@ -88,7 +88,7 @@
 
   <div id="tab-editor" class="page" role="tabpanel" hidden>
     <div id="edStart">
-      <p class="muted small">A scene is a picture with more on top: other pictures, sparks, smoke. Each has its own effects. Start from a picture or a ready-made background, or open one of your scenes to change it.</p>
+      <p class="muted small">A scene is a picture with more on top: other pictures, 3D models, sparks, smoke. Each has its own effects. Start from a picture, a ready-made background or a 3D model, or open one of your scenes to change it.</p>
       <div class="row head">
         <h2>Start from a picture</h2>
         <button id="edOther">Another picture</button>
@@ -101,6 +101,11 @@
         <li><button class="edTile" data-ready="stars"><span class="picture ready-stars"></span><span class="title">Stars</span></button></li>
         <li><button class="edTile" data-ready="dots"><span class="picture ready-dots"></span><span class="title">Floating dots</span></button></li>
       </ul>
+      <div class="row head">
+        <h2>Start from a 3D model</h2>
+        <button id="edOtherModel">Choose a model</button>
+      </div>
+      <p class="muted small">A 3D model is a file of the GLB kind. Blender saves it as "glTF Binary (.glb)", and the sites with 3D models offer it for download as GLB.</p>
       <h2 id="edScenesHead" class="head">Your scenes</h2>
       <ul id="edScenes" class="edTiles"></ul>
     </div>
@@ -127,6 +132,7 @@
           <label class="pick" id="edSizeLine"><span class="muted">Size</span><input id="edSize" type="range" min="2" max="40" step="1" value="12" aria-label="Size of the brush"></label>
           <span class="sep"></span>
           <button id="edAdd" title="Put another picture on top, as a new layer">Add picture</button>
+          <button id="edAddModel" title="Put a 3D model (a GLB file) on top, as a new layer">Add 3D model</button>
           <select id="edAddKind" aria-label="Add something that moves by itself" title="Put something on top that moves by itself">
             <option value="">Add particles or a background</option>
             <option value="sparks">Sparks</option>
@@ -146,6 +152,12 @@
             <label class="pick slide"><span class="muted">See-through</span><input type="range" data-ed="opacity" min="0" max="100" step="1"></label>
             <label class="pick slide" id="edWavesLine"><span class="muted">Waves</span><input type="range" data-ed="waves" min="0" max="100" step="1"></label>
             <label class="pick slide" id="edAmountLine" hidden><span class="muted">Amount</span><input type="range" data-ed="amount" min="0" max="100" step="1"></label>
+            <div id="edModelBox" hidden>
+              <label class="pick slide" title="How fast it turns by itself. At the left it stands still."><span class="muted">Turns</span><input type="range" data-ed="turns" min="0" max="100" step="1"></label>
+              <label class="pick slide" title="Which side of it faces you"><span class="muted">Side</span><input type="range" data-ed="angle" min="-180" max="180" step="1"></label>
+              <label class="pick slide" title="Seen from below (left) or from above (right)"><span class="muted">From above</span><input type="range" data-ed="above" min="-100" max="100" step="1"></label>
+              <label class="pick slide" title="The light comes from the left or from the right"><span class="muted">Light from</span><input type="range" data-ed="light" min="-100" max="100" step="1"></label>
+            </div>
             <p id="edPainted" class="muted small"></p>
             <button id="edUnpaint" hidden>Waves everywhere again</button>
             <label class="pick slide"><span class="muted">Brightness</span><input type="range" data-ed="brightness" min="-100" max="100" step="1"></label>

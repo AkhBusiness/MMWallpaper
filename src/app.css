@@ -105,7 +105,7 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 #edLayers .name { flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 4px; overflow: hidden; border: 0; background: none; text-align: start; text-overflow: ellipsis; cursor: grab; touch-action: none; }
 #edLayers .whole .name { cursor: pointer; }
 #edLayers .gone { flex: none; width: 24px; height: 24px; padding: 0; border: 0; background: none; font-size: 16px; line-height: 1; }
-#edLayerBox:not([hidden]), #edWholeBox:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
+#edLayerBox:not([hidden]), #edWholeBox:not([hidden]), #edModelBox:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
 #edSide .slide > span:first-child { flex-basis: 78px; }
 #edSide p { margin: 0; }
 #edFrame { position: relative; border-radius: 6px; background: #090D15; touch-action: none; }

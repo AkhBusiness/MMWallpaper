@@ -47,6 +47,9 @@ window.api = {
   // painted on a layer, by the layer's number, and `picture` the small picture for the list, both as text.
   pickPictures: () => call('pick_pictures'),
   readPicture: (file) => call('read_picture', { file }),
+  // A 3D model for a scene: choose one, and read it as the preview needs it.
+  pickModel: () => call('pick_model'),
+  readModel: (file) => call('read_model', { file }),
   sceneOpen: (file) => call('scene_open', { file }),
   sceneSave: (id, made, painted, picture) => call('scene_save', { id, made, painted, picture }),
   // The drawing programs, which the preview runs as the desktop does.

@@ -21,7 +21,10 @@ const FILE: &str = "scene.mmscene";
 
 /// What the graphics card can draw by itself, without a picture: particles, and whole backgrounds.
 /// The numbers are the ones its drawing program knows them by. A picture is 0.
-pub const KINDS: [(&str, f32); 5] = [("sparks", 1.0), ("smoke", 2.0), ("aurora", 3.0), ("stars", 4.0), ("dots", 5.0)];
+pub const KINDS: [(&str, f32); 6] = [("sparks", 1.0), ("smoke", 2.0), ("aurora", 3.0), ("stars", 4.0), ("dots", 5.0), (MODEL, 6.0)];
+
+/// The kind of a layer that is a 3D model. Unlike the other kinds it has a file: the model.
+pub const MODEL: &str = "model";
 
 /// One layer of a scene: a picture, or something drawn by itself. The first layer is at the bottom.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -39,6 +42,13 @@ pub struct Layer {
     pub move_x: String,
     pub move_y: String,
     pub grow: String,
+    /// For a 3D model. How fast it turns by itself, from 0 (not at all) to 1; which side faces the
+    /// camera, in degrees from -180 to 180; how far the camera looks from above (1) or from below
+    /// (-1); and from which side the light comes, from the left (-1) to the right (1).
+    pub turns: f32,
+    pub angle: f32,
+    pub above: f32,
+    pub light: f32,
     /// The picture's file: its name in the scene's folder. From the page it may come as the full path
     /// of a picture that is not in the folder yet.
     pub file: String,
@@ -62,7 +72,7 @@ pub struct Layer {
 
 impl Default for Layer {
     fn default() -> Self {
-        Self { name: String::new(), kind: String::new(), amount: 0.5, shape: 1.0, move_x: String::new(), move_y: String::new(), grow: String::new(), file: String::new(), x: 0.5, y: 0.5, wide: 1.0, opacity: 1.0, hidden: false, waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, painted: None }
+        Self { name: String::new(), kind: String::new(), amount: 0.5, shape: 1.0, move_x: String::new(), move_y: String::new(), grow: String::new(), turns: 0.0, angle: 0.0, above: 0.0, light: 0.0, file: String::new(), x: 0.5, y: 0.5, wide: 1.0, opacity: 1.0, hidden: false, waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, painted: None }
     }
 }
 
@@ -80,6 +90,10 @@ impl Layer {
         self.color = within(self.color, -1.0, 1.0, 0.0);
         self.hue = within(self.hue, -180.0, 180.0, 0.0);
         self.amount = within(self.amount, 0.0, 1.0, 0.5);
+        self.turns = within(self.turns, 0.0, 1.0, 0.0);
+        self.angle = within(self.angle, -180.0, 180.0, 0.0);
+        self.above = within(self.above, -1.0, 1.0, 0.0);
+        self.light = within(self.light, -1.0, 1.0, 0.0);
         self.shape = within(self.shape, 0.05, 20.0, 1.0);
         if self.number().is_none() {
             self.kind.clear();
@@ -175,20 +189,23 @@ pub fn write(all: &Path, id: Option<&str>, mut made: Made, painted: &HashMap<usi
     let mut used: Vec<String> = vec![FILE.to_string()];
     for (number, layer) in made.layers.iter_mut().enumerate() {
         *layer = layer.clone().tidy();
-        if !layer.kind.is_empty() {
+        if !layer.kind.is_empty() && layer.kind != MODEL {
             // Drawn by itself: no picture, and nothing to paint on.
             layer.file.clear();
             layer.painted = None;
             continue;
         }
-        // The picture: already in the folder, or copied into it now.
+        // The picture or the model: already in the folder, or copied into it now.
         let from = PathBuf::from(&layer.file);
         let name = match plain(&layer.file) {
             Some(name) => name,
             None if from.parent() == Some(folder.as_path()) => from.file_name().ok_or_else(|| bad("picture"))?.to_string_lossy().into_owned(),
             None => {
                 let kind = from.extension().map(|kind| kind.to_string_lossy().to_lowercase()).unwrap_or_else(|| "jpg".into());
-                let name = free(&folder, "picture", &kind, &used);
+                if layer.kind == MODEL && kind != "glb" {
+                    return Err(bad("model"));
+                }
+                let name = free(&folder, if layer.kind == MODEL { "model" } else { "picture" }, &kind, &used);
                 fs::copy(&from, folder.join(&name))?;
                 name
             }
@@ -199,6 +216,11 @@ pub fn write(all: &Path, id: Option<&str>, mut made: Made, painted: &HashMap<usi
         layer.file = name.clone();
         used.push(name);
 
+        if layer.kind == MODEL {
+            // Nothing is painted on a model.
+            layer.painted = None;
+            continue;
+        }
         // What was painted on it: kept as it is, written anew, or none.
         let before = layer.painted.as_deref().and_then(|old| Path::new(old).file_name()).map(|old| old.to_string_lossy().into_owned());
         layer.painted = match (painted.get(&number), before) {

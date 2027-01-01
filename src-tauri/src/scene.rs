@@ -8,6 +8,7 @@
 use crate::{
     behind,
     made::{self, Layer},
+    model,
     rule::{Rule, Values},
     wallpaper::{desktop_window, output_of, pieces, screens, Event, Fit, Notify, Piece, Screen},
 };
@@ -57,6 +58,15 @@ use windows::{
             WaitMessage, MSG, PM_REMOVE, QS_ALLINPUT, SW_HIDE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_QUIT,
         },
     },
+};
+
+use windows::Win32::Graphics::{
+    Direct3D11::{
+        ID3D11DepthStencilState, ID3D11DepthStencilView, ID3D11InputLayout, ID3D11RasterizerState, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_INDEX_BUFFER, D3D11_BIND_VERTEX_BUFFER,
+        D3D11_CLEAR_DEPTH, D3D11_COMPARISON_LESS, D3D11_CULL_NONE, D3D11_DEPTH_STENCIL_DESC, D3D11_DEPTH_WRITE_MASK_ALL, D3D11_FILL_SOLID, D3D11_INPUT_ELEMENT_DESC,
+        D3D11_INPUT_PER_VERTEX_DATA, D3D11_RASTERIZER_DESC, D3D11_TEXTURE_ADDRESS_WRAP,
+    },
+    Dxgi::Common::{DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32G32B32_FLOAT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32_UINT},
 };
 
 /// What a picture is drawn with. It belongs to the picture, on whichever screen it is.
@@ -272,6 +282,7 @@ struct Output {
 
 /// The numbers that the program on the graphics card is given for each drawing. `PAINTER` has the same list.
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 struct Numbers {
     from: [f32; 4],
     place: [f32; 4],
@@ -280,6 +291,111 @@ struct Numbers {
     clock: [f32; 4],
     more: [f32; 4],
     feel: [f32; 4],
+    /// Only for a 3D model: how it is turned, how the camera sees it, the light, and the color of one of its parts.
+    turn: [[f32; 4]; 3],
+    lens: [f32; 4],
+    sun: [f32; 4],
+    tone: [f32; 4],
+}
+
+/// A 3D model on the graphics card: its points, its triangles, and the color and picture of each part.
+struct Solid {
+    points: ID3D11Buffer,
+    corners: ID3D11Buffer,
+    /// For each part: where its corners start, how many there are, its color, how its see-through
+    /// part is meant (as `model::Part` says it, with where it is cut), and its picture if it has one.
+    parts: Vec<(u32, u32, [f32; 4], [f32; 2], Option<ID3D11ShaderResourceView>)>,
+    middle: [f32; 3],
+    reach: f32,
+}
+
+impl Solid {
+    unsafe fn new(device: &ID3D11Device, file: &Path) -> windows::core::Result<Self> {
+        let none = windows::core::Error::empty;
+        let read = model::read(file).map_err(|_| none())?;
+        let held = |bytes: usize, what: u32, from: *const c_void| -> windows::core::Result<ID3D11Buffer> {
+            let about = D3D11_BUFFER_DESC { ByteWidth: bytes as u32, Usage: D3D11_USAGE_IMMUTABLE, BindFlags: what, ..Default::default() };
+            let mut buffer = None;
+            device.CreateBuffer(&about, Some(&D3D11_SUBRESOURCE_DATA { pSysMem: from, SysMemPitch: 0, SysMemSlicePitch: 0 }), Some(&mut buffer))?;
+            buffer.ok_or_else(none)
+        };
+        let points = held(read.points.len() * 4, D3D11_BIND_VERTEX_BUFFER.0 as u32, read.points.as_ptr() as *const c_void)?;
+        let corners = held(read.corners.len() * 4, D3D11_BIND_INDEX_BUFFER.0 as u32, read.corners.as_ptr() as *const c_void)?;
+        // A picture that can't be read leaves its part in its plain color.
+        let pictures: Vec<Option<ID3D11ShaderResourceView>> = read.pictures.iter().map(|bytes| read_bytes(bytes).and_then(|(pixels, wide, high)| on_card(device, &pixels, wide, high)).ok()).collect();
+        let parts = read.parts.iter().map(|part| (part.first, part.count, part.color, [part.mode as f32, part.cutoff], part.picture.and_then(|number| pictures.get(number).cloned().flatten()))).collect();
+        Ok(Self { points, corners, parts, middle: read.middle, reach: read.reach })
+    }
+
+    /// The numbers for drawing it: turned as its layer says at this moment, seen by a camera whose
+    /// picture has this shape, and lit from the side its layer says. The editor's preview works
+    /// them out in the same way, in `edModelNumbers` in `src/editor.js`.
+    fn numbers(&self, layer: &Layer, seconds: f32, wide: f32, high: f32) -> ([[f32; 4]; 3], [f32; 4], [f32; 4]) {
+        let around = layer.angle.to_radians() + seconds * layer.turns * 0.8;
+        let over = layer.above * 0.6;
+        let (sa, ca, so, co) = (around.sin(), around.cos(), over.sin(), over.cos());
+        // First around its upright axis, then tipped towards the camera.
+        let rows = [[ca, 0.0, sa], [so * sa, co, -so * ca], [-co * sa, so, co * ca]];
+        // Made as large as a ball of reach 1, with its middle in the middle.
+        let small = 1.0 / self.reach;
+        let turn = rows.map(|row| [row[0] * small, row[1] * small, row[2] * small, -(row[0] * self.middle[0] + row[1] * self.middle[1] + row[2] * self.middle[2]) * small]);
+        // The camera stands this far away, and sees just a little more than the whole ball.
+        let away = 3.2f32;
+        let sees = 0.88 * (away * away - 1.0).sqrt();
+        let shape = wide / high.max(1.0);
+        let lens = if shape >= 1.0 { [sees / shape, sees, away, 0.0] } else { [sees, sees * shape, away, 0.0] };
+        // The light comes from in front and above, and from the left or the right.
+        let side = layer.light * 1.2;
+        let from = [side.sin(), 0.6, side.cos()];
+        let long = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
+        (turn, lens, [from[0] / long, from[1] / long, from[2] / long, 0.3])
+    }
+}
+
+/// Where a 3D model is drawn before it is laid onto the scene's sheet like a picture. It has four
+/// points for every point, which are evened out afterwards: that makes the model's edges smooth.
+struct Smoothed {
+    many: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    onto: ID3D11RenderTargetView,
+    /// What says, for every point, how near the nearest thing drawn there is.
+    deep: ID3D11DepthStencilView,
+    evened: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+    picture: ID3D11ShaderResourceView,
+    size: (u32, u32),
+    /// Whether the graphics card gives four points for each. Without, the edges stay as they are.
+    four: bool,
+}
+
+impl Smoothed {
+    unsafe fn new(device: &ID3D11Device, size: (u32, u32)) -> windows::core::Result<Self> {
+        let none = windows::core::Error::empty;
+        let four = device.CheckMultisampleQualityLevels(DXGI_FORMAT_B8G8R8A8_UNORM, 4).is_ok_and(|levels| levels > 0);
+        let sheet = |format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT, count: u32, used: u32| -> windows::core::Result<windows::Win32::Graphics::Direct3D11::ID3D11Texture2D> {
+            let about = D3D11_TEXTURE2D_DESC {
+                Width: size.0,
+                Height: size.1,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: count, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: used,
+                ..Default::default()
+            };
+            let mut made = None;
+            device.CreateTexture2D(&about, None, Some(&mut made))?;
+            made.ok_or_else(none)
+        };
+        let count = if four { 4 } else { 1 };
+        let many = sheet(DXGI_FORMAT_B8G8R8A8_UNORM, count, D3D11_BIND_RENDER_TARGET.0 as u32)?;
+        let depths = sheet(DXGI_FORMAT_D32_FLOAT, count, D3D11_BIND_DEPTH_STENCIL.0 as u32)?;
+        let evened = sheet(DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_SHADER_RESOURCE.0 as u32)?;
+        let (mut onto, mut deep, mut picture) = (None, None, None);
+        device.CreateRenderTargetView(&many, None, Some(&mut onto))?;
+        device.CreateDepthStencilView(&depths, None, Some(&mut deep))?;
+        device.CreateShaderResourceView(&evened, None, Some(&mut picture))?;
+        Ok(Self { many, onto: onto.ok_or_else(none)?, deep: deep.ok_or_else(none)?, evened, picture: picture.ok_or_else(none)?, size, four })
+    }
 }
 
 /// One layer of a scene, on the graphics card.
@@ -294,6 +410,8 @@ struct Drawn {
     kind: f32,
     /// The rules that move it: to the right, down, and how much it grows.
     rules: [Option<Rule>; 3],
+    /// The 3D model, when the layer is one.
+    solid: Option<Solid>,
 }
 
 /// A sheet of the graphics card to draw on without any window, for a video or a picture of what is drawn.
@@ -345,6 +463,8 @@ struct Stage {
     alive: bool,
     /// Whether a rule asks where the mouse is.
     wants: bool,
+    /// For 3D models: the sheet that each is drawn on first.
+    smoothed: Option<Smoothed>,
 }
 
 struct Drawer {
@@ -356,6 +476,16 @@ struct Drawer {
     painter: ID3D11PixelShader,
     /// Draws one layer of a scene, letting what is under it show through where it is see-through.
     layerer: ID3D11PixelShader,
+    /// What draws a 3D model: the programs for its points and their colors, how a point is written,
+    /// "the nearer hides the farther", "both sides of a surface are drawn", and "a picture repeats".
+    shaper: ID3D11VertexShader,
+    solider: ID3D11PixelShader,
+    point_form: ID3D11InputLayout,
+    nearer_hides: ID3D11DepthStencilState,
+    /// For glass and the like: hidden by what is nearer, but hiding nothing itself.
+    nearer_shows: ID3D11DepthStencilState,
+    both_sides: ID3D11RasterizerState,
+    repeating: ID3D11SamplerState,
     over: ID3D11BlendState,
     /// One white point: "the waves move everywhere", for a layer that nothing was painted on.
     everywhere: ID3D11ShaderResourceView,
@@ -417,6 +547,30 @@ impl Drawer {
         };
         device.CreateBlendState(&blend, Some(&mut over))?;
         let everywhere = on_card(&device, &[255; 4], 1, 1)?;
+        // For 3D models.
+        let (mut shaper, mut solider, mut point_form, mut nearer_hides, mut both_sides, mut repeating) = (None, None, None, None, None, None);
+        let points_program = compiled(s!("model_corners"), s!("vs_4_0"))?;
+        device.CreateVertexShader(&points_program, None, Some(&mut shaper))?;
+        device.CreatePixelShader(&compiled(s!("model_paint"), s!("ps_4_0"))?, None, Some(&mut solider))?;
+        let part = |name, format, at| D3D11_INPUT_ELEMENT_DESC { SemanticName: name, SemanticIndex: 0, Format: format, InputSlot: 0, AlignedByteOffset: at, InputSlotClass: D3D11_INPUT_PER_VERTEX_DATA, InstanceDataStepRate: 0 };
+        let form = [part(s!("POSITION"), DXGI_FORMAT_R32G32B32_FLOAT, 0), part(s!("NORMAL"), DXGI_FORMAT_R32G32B32_FLOAT, 12), part(s!("TEXCOORD"), DXGI_FORMAT_R32G32_FLOAT, 24)];
+        device.CreateInputLayout(&form, &points_program, Some(&mut point_form))?;
+        device.CreateDepthStencilState(&D3D11_DEPTH_STENCIL_DESC { DepthEnable: true.into(), DepthWriteMask: D3D11_DEPTH_WRITE_MASK_ALL, DepthFunc: D3D11_COMPARISON_LESS, ..Default::default() }, Some(&mut nearer_hides))?;
+        let mut nearer_shows = None;
+        let shows = D3D11_DEPTH_STENCIL_DESC { DepthEnable: true.into(), DepthWriteMask: windows::Win32::Graphics::Direct3D11::D3D11_DEPTH_WRITE_MASK_ZERO, DepthFunc: D3D11_COMPARISON_LESS, ..Default::default() };
+        device.CreateDepthStencilState(&shows, Some(&mut nearer_shows))?;
+        device.CreateRasterizerState(&D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE, DepthClipEnable: true.into(), ..Default::default() }, Some(&mut both_sides))?;
+        let again = D3D11_SAMPLER_DESC {
+            Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+            AddressU: D3D11_TEXTURE_ADDRESS_WRAP,
+            AddressV: D3D11_TEXTURE_ADDRESS_WRAP,
+            AddressW: D3D11_TEXTURE_ADDRESS_WRAP,
+            MaxAnisotropy: 1,
+            ComparisonFunc: D3D11_COMPARISON_NEVER,
+            MaxLOD: f32::MAX,
+            ..Default::default()
+        };
+        device.CreateSamplerState(&again, Some(&mut repeating))?;
         let sampler = D3D11_SAMPLER_DESC {
             Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
             AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -446,6 +600,13 @@ impl Drawer {
             corners: corners.unwrap(),
             painter: painter.unwrap(),
             layerer: layerer.unwrap(),
+            shaper: shaper.unwrap(),
+            solider: solider.unwrap(),
+            point_form: point_form.unwrap(),
+            nearer_hides: nearer_hides.unwrap(),
+            nearer_shows: nearer_shows.unwrap(),
+            both_sides: both_sides.unwrap(),
+            repeating: repeating.unwrap(),
             over: over.unwrap(),
             everywhere,
             stage: None,
@@ -673,9 +834,15 @@ impl Drawer {
         for layer in scene.layers.iter().filter(|layer| !layer.hidden && layer.opacity > 0.0) {
             let rules = [Rule::read(&layer.move_x), Rule::read(&layer.move_y), Rule::read(&layer.grow)];
             let kind = layer.number().unwrap_or(0.0);
+            if layer.kind == made::MODEL {
+                // A 3D model. One that can't be read is left out.
+                let Ok(solid) = Solid::new(&self.device, &folder.join(&layer.file)) else { continue };
+                layers.push(Drawn { layer: layer.clone(), picture: self.everywhere.clone(), painted: None, shape: layer.shape.clamp(0.05, 20.0), kind, rules, solid: Some(solid) });
+                continue;
+            }
             if kind > 0.0 {
                 // Drawn by the graphics card itself: there is no picture to read.
-                layers.push(Drawn { layer: layer.clone(), picture: self.everywhere.clone(), painted: None, shape: layer.shape.clamp(0.05, 20.0), kind, rules });
+                layers.push(Drawn { layer: layer.clone(), picture: self.everywhere.clone(), painted: None, shape: layer.shape.clamp(0.05, 20.0), kind, rules, solid: None });
                 continue;
             }
             // Each picture as large as it is shown. One that can't be read is left out.
@@ -683,7 +850,7 @@ impl Drawer {
             let Ok((pixels, wide, high)) = read(&folder.join(&layer.file), (shown, 1)) else { continue };
             let Ok(picture) = on_card(&self.device, &pixels, wide, high) else { continue };
             let painted = layer.painted.as_ref().and_then(|name| read(&folder.join(name), (8192, 8192)).ok()).and_then(|(pixels, wide, high)| on_card(&self.device, &pixels, wide, high).ok());
-            layers.push(Drawn { layer: layer.clone(), picture, painted, shape: high as f32 / wide as f32, kind, rules });
+            layers.push(Drawn { layer: layer.clone(), picture, painted, shape: high as f32 / wide as f32, kind, rules, solid: None });
         }
         if layers.is_empty() {
             return Err(none());
@@ -709,9 +876,21 @@ impl Drawer {
         // The waves and colors belong to the layers. Over the whole scene lies only the rest.
         let look = Look { waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, ..scene.look.tidy() };
         let asked = |what: fn(&Rule) -> bool| layers.iter().any(|drawn| drawn.rules.iter().flatten().any(what));
-        let alive = asked(|_| true) || layers.iter().any(|drawn| drawn.kind > 0.0);
+        // A model moves only while it turns. What the graphics card draws by itself always moves.
+        let alive = asked(|_| true) || layers.iter().any(|drawn| if drawn.solid.is_some() { drawn.layer.turns > 0.0 } else { drawn.kind > 0.0 });
         let wants = asked(|rule| rule.mouse);
-        self.stage = Some(Stage { look, layers, sheet: sheet.ok_or_else(none)?, size, alive, wants });
+        // 3D models get a sheet of their own to be drawn on first: as large as the largest of their
+        // boxes, and never more than 4096 points a side.
+        let boxes = layers.iter().filter(|drawn| drawn.solid.is_some()).map(|drawn| (drawn.layer.wide * size.0 as f32, drawn.layer.wide * size.0 as f32 * drawn.shape));
+        let largest = boxes.fold(None, |most: Option<(f32, f32)>, (wide, high)| Some(most.map_or((wide, high), |most| (most.0.max(wide), most.1.max(high)))));
+        let smoothed = match largest {
+            Some((wide, high)) => {
+                let smaller = (4096.0 / wide.max(high)).min(1.0);
+                Some(Smoothed::new(&self.device, (((wide * smaller).ceil() as u32).max(1), ((high * smaller).ceil() as u32).max(1)))?)
+            }
+            None => None,
+        };
+        self.stage = Some(Stage { look, layers, sheet: sheet.ok_or_else(none)?, size, alive, wants, smoothed });
         self.lay_out();
         Ok(())
     }
@@ -802,9 +981,62 @@ impl Drawer {
                     effects: [layer.waves, drawn.kind, layer.amount, 0.0],
                     colors: [layer.brightness, layer.contrast, layer.color, layer.hue],
                     clock: [self.seconds, sheet_wide / sheet_high, layer.opacity, 0.0],
-                    more: [0.0; 4],
-                    feel: [0.0; 4],
+                    ..Default::default()
                 };
+                if let (Some(solid), Some(smoothed)) = (&drawn.solid, &stage.smoothed) {
+                    // A 3D model. First it is drawn by itself, its nearer triangles hiding the farther
+                    // ones: as large as its box, or as large as its own sheet lets it be.
+                    let fits = (smoothed.size.0 as f32 / wide).min(smoothed.size.1 as f32 / high).min(1.0);
+                    let (small_wide, small_high) = ((wide * fits).max(1.0), (high * fits).max(1.0));
+                    let (turn, lens, sun) = solid.numbers(layer, self.seconds, wide, high);
+                    context.OMSetRenderTargets(Some(&[Some(smoothed.onto.clone())]), &smoothed.deep);
+                    context.ClearRenderTargetView(&smoothed.onto, &[0.0; 4]);
+                    context.ClearDepthStencilView(&smoothed.deep, D3D11_CLEAR_DEPTH.0 as u32, 1.0, 0);
+                    context.OMSetBlendState(None, None, u32::MAX);
+                    context.OMSetDepthStencilState(&self.nearer_hides, 0);
+                    context.RSSetState(&self.both_sides);
+                    context.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: small_wide, Height: small_high, MinDepth: 0.0, MaxDepth: 1.0 }]));
+                    context.IASetInputLayout(&self.point_form);
+                    context.IASetVertexBuffers(0, 1, Some(&Some(solid.points.clone())), Some(&(model::POINT as u32 * 4)), Some(&0));
+                    context.IASetIndexBuffer(&solid.corners, DXGI_FORMAT_R32_UINT, 0);
+                    context.VSSetShader(&self.shaper, None);
+                    context.VSSetConstantBuffers(0, Some(&[Some(self.numbers.clone())]));
+                    context.PSSetShader(&self.solider, None);
+                    context.PSSetSamplers(0, Some(&[Some(self.repeating.clone())]));
+                    for (first, count, tone, how, picture) in &solid.parts {
+                        // Glass and the like come last: drawn over the rest, and hiding nothing themselves.
+                        let through = how[0] < 0.5;
+                        context.OMSetBlendState(if through { Some(&self.over) } else { None }, None, u32::MAX);
+                        context.OMSetDepthStencilState(if through { &self.nearer_shows } else { &self.nearer_hides }, 0);
+                        let numbers = Numbers { effects: [how[0], how[1], 0.0, 0.0], turn, lens, sun, tone: *tone, ..Default::default() };
+                        context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
+                        context.PSSetShaderResources(0, Some(&[Some(picture.clone().unwrap_or_else(|| self.everywhere.clone()))]));
+                        context.DrawIndexed(*count, *first, 0);
+                    }
+                    // Then its four points for each are evened out, and it is laid onto the scene like a
+                    // picture: with the layer's colors, and as solid as the layer is.
+                    context.OMSetRenderTargets(Some(&[Some(stage.sheet.clone())]), None);
+                    if smoothed.four {
+                        context.ResolveSubresource(&smoothed.evened, 0, &smoothed.many, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+                    } else {
+                        context.CopyResource(&smoothed.evened, &smoothed.many);
+                    }
+                    context.OMSetBlendState(&self.over, None, u32::MAX);
+                    context.OMSetDepthStencilState(None, 0);
+                    context.RSSetState(None);
+                    context.IASetInputLayout(None);
+                    context.VSSetShader(&self.corners, None);
+                    context.PSSetShader(&self.layerer, None);
+                    context.PSSetSamplers(0, Some(&[Some(self.smooth.clone())]));
+                    context.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: left, TopLeftY: top, Width: wide, Height: high, MinDepth: 0.0, MaxDepth: 1.0 }]));
+                    let numbers = Numbers { from: [0.0, 0.0, small_wide / smoothed.size.0 as f32, small_high / smoothed.size.1 as f32], effects: [layer.waves, 0.0, 0.0, 0.0], ..numbers };
+                    context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
+                    context.PSSetShaderResources(0, Some(&[Some(smoothed.picture.clone()), Some(self.everywhere.clone())]));
+                    context.Draw(3, 0);
+                    // Its picture is let go of, so that the next model can be drawn onto it.
+                    context.PSSetShaderResources(0, Some(&[None, None]));
+                    continue;
+                }
                 context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
                 let painted = drawn.painted.clone().unwrap_or_else(|| self.everywhere.clone());
                 context.PSSetShaderResources(0, Some(&[Some(drawn.picture.clone()), Some(painted)]));
@@ -838,6 +1070,7 @@ impl Drawer {
                     clock: [self.seconds, wide as f32 / high, 0.0, 0.0],
                     more: [look.depth, 0.0, look.mouse, 0.0],
                     feel: [self.feel[0], self.feel[1], 0.0, 0.0],
+                    ..Default::default()
                 };
                 context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
                 context.Draw(3, 0);
@@ -975,6 +1208,31 @@ pub(crate) unsafe fn read(file: &Path, place: (u32, u32)) -> windows::core::Resu
     Ok((pixels, wide, high))
 }
 
+/// Reads a picture that is held in memory, as a 3D model holds the pictures on its surfaces. Never
+/// larger than 4096 points a side: more than that is of no use on a wallpaper. Unlike other pictures
+/// here, its colors are not multiplied by how solid they are: the model's program does that, once it
+/// knows whether the see-through part counts.
+unsafe fn read_bytes(bytes: &[u8]) -> windows::core::Result<(Vec<u8>, u32, u32)> {
+    let imaging: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+    let stream = imaging.CreateStream()?;
+    stream.InitializeFromMemory(bytes)?;
+    let frame = imaging.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+    let (mut wide, mut high) = (0, 0);
+    frame.GetSize(&mut wide, &mut high)?;
+    if wide == 0 || high == 0 {
+        return Err(windows::core::Error::empty());
+    }
+    let colors = imaging.CreateFormatConverter()?;
+    colors.Initialize(&frame, &windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+    let smaller = (4096.0 / wide.max(high) as f64).min(1.0);
+    let (wide, high) = (((wide as f64 * smaller).round() as u32).max(1), ((high as f64 * smaller).round() as u32).max(1));
+    let scaler = imaging.CreateBitmapScaler()?;
+    scaler.Initialize(&colors, wide, high, WICBitmapInterpolationModeFant)?;
+    let mut pixels = vec![0u8; wide as usize * high as usize * 4];
+    scaler.CopyPixels(std::ptr::null(), wide * 4, &mut pixels)?;
+    Ok((pixels, wide, high))
+}
+
 /// Puts a picture on the graphics card, from rows of blue, green, red and alpha.
 unsafe fn on_card(device: &ID3D11Device, pixels: &[u8], wide: u32, high: u32) -> windows::core::Result<ID3D11ShaderResourceView> {
     let description = D3D11_TEXTURE2D_DESC {
@@ -1014,7 +1272,7 @@ unsafe fn turn_of(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
 /// Makes one of the two programs in `PAINTER` ready for the graphics card.
 unsafe fn compiled(name: PCSTR, kind: PCSTR) -> windows::core::Result<Vec<u8>> {
     let (mut code, mut errors): (Option<ID3DBlob>, Option<ID3DBlob>) = (None, None);
-    let whole = format!("{PAINTER_START}{PAINTER}");
+    let whole = format!("{PAINTER_START}{PAINTER}{PAINTER_END}");
     let made = D3DCompile(whole.as_ptr() as *const c_void, whole.len(), PCSTR::null(), None, None, name, kind, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut code, Some(&mut errors));
     if cfg!(debug_assertions) {
         if let Some(errors) = &errors {
@@ -1041,6 +1299,12 @@ cbuffer Numbers : register(b0) {
     float4 clock;    // seconds, and the width of the place in its heights
     float4 more;     // 3D, nothing, mouse: how strong each is, from 0 to 1
     float4 feel;     // where the mouse is, from -1 to 1 each way
+    float4 turn0;    // for a 3D model: how it is turned and sized and where its middle goes, row by row
+    float4 turn1;
+    float4 turn2;
+    float4 lens;     // how much the camera sees across and down, and how far it stands from the model
+    float4 sun;      // where the light comes from, and how light it is where none falls
+    float4 tone;     // the color of this part of the model
 };
 
 struct Corner {
@@ -1187,6 +1451,55 @@ float4 dots(float2 at, float2 size, float seconds, float amount) {
     return float4(saturate(color), 1.0);
 }
 
+// The colors of a layer, changed as was chosen for it: turned around the color wheel, made stronger
+// or greyer, more or less contrast, lighter or darker, and as solid as the layer is. They come, and
+// go out, multiplied by how solid each point is.
+float4 adjusted(float4 color) {
+    [branch] if (colors.w != 0.0) {
+        float turn = radians(colors.w);
+        float3 axis = float3(0.57735, 0.57735, 0.57735);
+        color.rgb = color.rgb * cos(turn) + cross(axis, color.rgb) * sin(turn) + axis * dot(axis, color.rgb) * (1.0 - cos(turn));
+    }
+    float grey = dot(color.rgb, float3(0.299, 0.587, 0.114));
+    color.rgb = lerp(float3(grey, grey, grey), color.rgb, 1.0 + colors.z);
+    color.rgb = (color.rgb - 0.5 * color.a) * (1.0 + colors.y) + 0.5 * color.a;
+    color.rgb = clamp(color.rgb * (1.0 + colors.x), 0.0, color.a);
+    return color * clock.z;
+}
+
+// A 3D model. A direction, turned as the model is turned.
+float3 turned(float3 way) {
+    return float3(dot(turn0.xyz, way), dot(turn1.xyz, way), dot(turn2.xyz, way));
+}
+
+// Where one of the model's points goes in the layer's box. The camera stands before the model and
+// looks at its middle: what is nearer to it is drawn larger, and hides what is behind it.
+float4 placed(float3 spot) {
+    float3 there = turned(spot) + float3(turn0.w, turn1.w, turn2.w);
+    float away = lens.z - there.z;
+    return float4(there.x * lens.x, there.y * lens.y, (away - lens.z + 1.0) * 0.5 * away, away);
+}
+
+// The color of a point of the model: its part's color and picture, lighter where it faces the light.
+// The layer's own colors, and how solid it is, come later, when the drawn model is laid onto the scene.
+// `effects.x` says how the part's see-through places are meant: 1 there are none, whatever its
+// picture says, and 2 it is cut out where it is less solid than `effects.y`. A model's pictures come
+// with their colors not yet multiplied by how solid they are. What goes out is multiplied.
+float4 solid(float3 facing, float2 spot) {
+    float lit = 0.5 + 0.5 * dot(normalize(facing), sun.xyz);
+    float4 color = picture.Sample(smooth, spot) * tone;
+    [branch] if (effects.x > 1.5) {
+        if (color.a < effects.y) {
+            discard;
+        }
+        color.a = 1.0;
+    } else if (effects.x > 0.5) {
+        color.a = 1.0;
+    }
+    color.rgb = min(color.rgb * (sun.w + (1.0 - sun.w) * lit * lit * 1.25), float3(1.0, 1.0, 1.0)) * color.a;
+    return color;
+}
+
 // One layer of a scene. Here `place` is where the layer lies on the sheet, `effects.x` its waves,
 // `effects.y` what it is (0 is a picture, the rest as in `made::KINDS`), `effects.z` how much of that
 // there is, and `clock.z` how solid it is. Its colors come, and go out, multiplied by how solid each point is.
@@ -1204,7 +1517,8 @@ float4 layer(Corner corner) : SV_Target {
             push += 0.3 * float2(sin(here.y * 19.0 + seconds * 1.3), cos(here.x * 15.0 + seconds * 1.05));
             spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * reach) + push * reach;
         }
-        color = picture.Sample(smooth, spot);
+        // `from` is the part of the picture that is the layer: all of it, but for a 3D model.
+        color = picture.Sample(smooth, from.xy + spot * from.zw);
     } else if (effects.y < 1.5) {
         color = sparks(corner.at, place.zw, seconds, effects.z);
     } else if (effects.y < 2.5) {
@@ -1216,16 +1530,7 @@ float4 layer(Corner corner) : SV_Target {
     } else {
         color = dots(corner.at, place.zw, seconds, effects.z);
     }
-    [branch] if (colors.w != 0.0) {
-        float turn = radians(colors.w);
-        float3 axis = float3(0.57735, 0.57735, 0.57735);
-        color.rgb = color.rgb * cos(turn) + cross(axis, color.rgb) * sin(turn) + axis * dot(axis, color.rgb) * (1.0 - cos(turn));
-    }
-    float grey = dot(color.rgb, float3(0.299, 0.587, 0.114));
-    color.rgb = lerp(float3(grey, grey, grey), color.rgb, 1.0 + colors.z);
-    color.rgb = (color.rgb - 0.5 * color.a) * (1.0 + colors.y) + 0.5 * color.a;
-    color.rgb = clamp(color.rgb * (1.0 + colors.x), 0.0, color.a);
-    return color * clock.z;
+    return adjusted(color);
 }
 
 float4 paint(Corner corner) : SV_Target {
@@ -1338,6 +1643,28 @@ float4 paint(Corner corner) : SV_Target {
 }
 ";
 
+/// The third part is again only for the desktop: what takes the points of a 3D model in, and hands
+/// each to the second part. The editor's preview has its own few lines for that.
+const PAINTER_END: &str = r"
+struct Shaped {
+    float4 position : SV_Position;
+    float3 facing : TEXCOORD0;
+    float2 spot : TEXCOORD1;
+};
+
+Shaped model_corners(float3 spot : POSITION, float3 facing : NORMAL, float2 on_picture : TEXCOORD0) {
+    Shaped shaped;
+    shaped.position = placed(spot);
+    shaped.facing = turned(facing);
+    shaped.spot = on_picture;
+    return shaped;
+}
+
+float4 model_paint(Shaped shaped) : SV_Target {
+    return solid(shaped.facing, shaped.spot);
+}
+";
+
 /// The second part of the programs, for the editor's preview.
 pub fn programs() -> &'static str {
     PAINTER
@@ -1345,6 +1672,35 @@ pub fn programs() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Not a check: draws a scene with a 3D model into pictures, to be looked at: the model from the
+    /// front, turned, and from above with the light from the other side. Needs `MMW_SHOTS` (a folder)
+    /// and `MMW_MODEL` (a model of the GLB kind). Run it with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn draws_a_model_to_look_at() {
+        use crate::made::{Layer, Made};
+        let shots = std::path::PathBuf::from(std::env::var_os("MMW_SHOTS").expect("MMW_SHOTS"));
+        let model = std::env::var("MMW_MODEL").expect("MMW_MODEL");
+        let solid_file = model.clone();
+        let all = shots.join("scenes");
+        let stars = Layer { name: "Stars".into(), kind: "stars".into(), shape: 0.5625, ..Default::default() };
+        let solid = Layer { name: "Model".into(), kind: made::MODEL.into(), file: model, wide: 0.5, shape: 1.0, ..Default::default() };
+        let looks = [("front", solid.clone()), ("turned", Layer { angle: 130.0, x: 0.3, wide: 0.3, opacity: 0.6, hue: 120.0, ..solid.clone() }), ("above", Layer { above: 1.0, light: -1.0, turns: 1.0, ..solid })];
+        for (name, layer) in looks {
+            let made = Made { name: name.into(), size: (1920, 1080), look: Look { snow: 0.3, ..Default::default() }, layers: vec![stars.clone(), layer] };
+            let file = made::write(&all, Some(name), made, &HashMap::new()).unwrap();
+            render(&file, How { speed: 1.0, ..Default::default() }, (1280, 720), 2, 1.0, |frame, pixels| {
+                if frame == 1 {
+                    // SAFETY: the thread uses COM while `render` runs.
+                    let of = Path::new(&solid_file).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    unsafe { crate::export::png(&shots.join(format!("model-{of}-{name}.png")), pixels, (1280, 720)).unwrap() };
+                }
+                true
+            })
+            .unwrap();
+        }
+    }
 
     /// Not a check: draws a picture with light rain and snow as it looks after seconds, minutes and
     /// most of an hour, to see that the effects stay as they were chosen. Needs `MMW_SHOTS` and
@@ -1419,6 +1775,8 @@ mod tests {
             assert!(compiled(s!("corners"), s!("vs_4_0")).is_ok_and(|code| !code.is_empty()));
             assert!(compiled(s!("paint"), s!("ps_4_0")).is_ok_and(|code| !code.is_empty()));
             assert!(compiled(s!("layer"), s!("ps_4_0")).is_ok_and(|code| !code.is_empty()));
+            assert!(compiled(s!("model_corners"), s!("vs_4_0")).is_ok_and(|code| !code.is_empty()));
+            assert!(compiled(s!("model_paint"), s!("ps_4_0")).is_ok_and(|code| !code.is_empty()));
         }
     }
 }

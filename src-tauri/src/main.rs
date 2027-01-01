@@ -5,6 +5,7 @@ mod behind;
 mod export;
 mod icons;
 mod made;
+mod model;
 mod rule;
 mod scene;
 mod sound;
@@ -854,6 +855,29 @@ fn read_picture(file: String) -> Result<Response, Failure> {
     read.map(Response::new).ok_or_else(|| Failure { error: format!("{} can't be read.", file.file_name().unwrap_or_default().to_string_lossy()) })
 }
 
+fn is_model(file: &Path) -> bool {
+    file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("glb"))
+}
+
+/// Asks for a 3D model, for a scene in the editor. Gives its file.
+#[tauri::command(async)]
+fn pick_model(window: tauri::WebviewWindow) -> Option<String> {
+    let app = window.app_handle();
+    let picked = app.dialog().file().set_parent(&window).add_filter("3D models (GLB)", &["glb"]).blocking_pick_file();
+    picked.and_then(|picked| picked.into_path().ok()).filter(|file| is_model(file)).map(|file| file.to_string_lossy().into_owned())
+}
+
+/// A 3D model for the editor's preview: its points, triangles and pictures, laid out as
+/// `model::Model::packed` says. Only models are given out.
+#[tauri::command(async)]
+fn read_model(file: String) -> Result<Response, Failure> {
+    let file = PathBuf::from(file);
+    if !is_model(&file) {
+        return Err(Failure { error: model::Wrong::NotAModel.words().into() });
+    }
+    model::read(&file).map(|model| Response::new(model.packed())).map_err(|wrong| Failure { error: wrong.words().into() })
+}
+
 /// A scene for the editor: which one it is, and what is in it. Its files come with their whole path.
 #[derive(Serialize)]
 struct Opened {
@@ -1550,7 +1574,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, scene_open, scene_save, scene_programs, scene_export, weather_find, weather_set, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, pick_model, read_model, scene_open, scene_save, scene_programs, scene_export, weather_find, weather_set, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {
