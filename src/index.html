@@ -55,16 +55,26 @@
           <input id="volume" type="range" min="0" max="100" step="1" title="Volume" aria-label="Volume">
           <label class="pick" id="speedLine"><span class="muted">Speed</span><select id="speed"></select></label>
           <div id="lookBox" hidden>
-            <h3>Effects</h3>
+            <details open>
+              <summary>Effects</summary>
             <label class="pick slide"><span class="muted">Waves</span><input type="range" data-look="waves" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Light</span><input type="range" data-look="light" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Rain</span><input type="range" data-look="rain" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Snow</span><input type="range" data-look="snow" min="0" max="100" step="1"></label>
-            <h3>Colors</h3>
+              <label class="pick slide"><span class="muted">3D</span><input type="range" data-look="depth" min="0" max="100" step="1"></label>
+            </details>
+            <details open>
+              <summary>Follows</summary>
+              <label class="pick slide"><span class="muted">Music</span><input type="range" data-look="music" min="0" max="100" step="1"></label>
+              <label class="pick slide"><span class="muted">Mouse</span><input type="range" data-look="mouse" min="0" max="100" step="1"></label>
+            </details>
+            <details id="colorsBox">
+              <summary>Colors</summary>
             <label class="pick slide"><span class="muted">Brightness</span><input type="range" data-look="brightness" min="-100" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Contrast</span><input type="range" data-look="contrast" min="-100" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Color</span><input type="range" data-look="color" min="-100" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Hue</span><input type="range" data-look="hue" min="-180" max="180" step="1"></label>
+            </details>
             <button id="plainBtn">Picture as it is</button>
           </div>
           <label class="pick"><span class="muted">Change</span><select id="every"></select></label>

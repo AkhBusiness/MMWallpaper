@@ -1,11 +1,14 @@
 //! Pictures that move, behind the desktop icons.
 //!
 //! A picture is read once and kept on the graphics card. A small program on that card draws it about
-//! thirty times a second with what was chosen: waves, light, rain, snow and other colors. Nothing is
-//! decoded while it runs, so it costs little. With none of the moving effects the picture is drawn
-//! once, and then costs nothing at all.
+//! thirty times a second with what was chosen: waves, light, rain, snow and other colors. It can lean
+//! in space, and follow the music and the mouse. Nothing is decoded while it runs, so it costs little.
+//! With none of the moving effects the picture is drawn once, and then costs nothing at all.
 
-use crate::wallpaper::{desktop_window, output_of, pieces, screens, Event, Fit, Notify, Piece, Screen};
+use crate::{
+    sound::Listener,
+    wallpaper::{desktop_window, output_of, pieces, screens, Event, Fit, Notify, Piece, Screen},
+};
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -20,7 +23,7 @@ use std::{
 use windows::{
     core::{s, w, Interface, HSTRING, PCSTR},
     Win32::{
-        Foundation::{GENERIC_READ, HMODULE, HWND, LPARAM, RECT, WPARAM},
+        Foundation::{GENERIC_READ, HMODULE, HWND, LPARAM, POINT, RECT, WPARAM},
         Graphics::{
             Direct3D::{Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3}, ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_DRIVER_TYPE_HARDWARE},
             Direct3D11::{
@@ -46,8 +49,8 @@ use windows::{
             Variant::VT_UI2,
         },
         UI::WindowsAndMessaging::{
-            DestroyWindow, DispatchMessageW, GetWindowRect, IsWindow, PeekMessageW, PostMessageW, ShowWindow, WaitMessage, MSG, PM_REMOVE, SW_HIDE,
-            SW_SHOWNA, WM_APP, WM_CLOSE, WM_QUIT,
+            DestroyWindow, DispatchMessageW, GetCursorPos, GetWindowRect, IsWindow, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, ShowWindow,
+            WaitMessage, MSG, PM_REMOVE, QS_ALLINPUT, SW_HIDE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_QUIT,
         },
     },
 };
@@ -61,6 +64,11 @@ pub struct Look {
     pub light: f32,
     pub rain: f32,
     pub snow: f32,
+    /// 3D: the picture leans in space, slowly by itself, and towards the mouse when it follows the mouse.
+    pub depth: f32,
+    /// How much it follows the music that the PC plays, and the mouse. From 0 (not at all) to 1.
+    pub music: f32,
+    pub mouse: f32,
     /// From -1 to 1. At 0 the picture is as it is.
     pub brightness: f32,
     pub contrast: f32,
@@ -71,9 +79,14 @@ pub struct Look {
 }
 
 impl Look {
-    /// Whether anything moves. A picture that stands still is drawn only once.
-    pub fn moves(&self) -> bool {
-        self.waves > 0.0 || self.light > 0.0 || self.rain > 0.0 || self.snow > 0.0
+    /// Whether it moves all the time, by itself.
+    pub fn flows(&self) -> bool {
+        self.waves > 0.0 || self.light > 0.0 || self.rain > 0.0 || self.snow > 0.0 || self.depth > 0.0
+    }
+
+    /// Whether it follows the music or the mouse. With only that, it is drawn when one of them changes.
+    pub fn follows(&self) -> bool {
+        self.music > 0.0 || self.mouse > 0.0
     }
 
     /// The same look with every number inside its limits.
@@ -84,6 +97,9 @@ impl Look {
             light: within(self.light, 0.0, 1.0),
             rain: within(self.rain, 0.0, 1.0),
             snow: within(self.snow, 0.0, 1.0),
+            depth: within(self.depth, 0.0, 1.0),
+            music: within(self.music, 0.0, 1.0),
+            mouse: within(self.mouse, 0.0, 1.0),
             brightness: within(self.brightness, -1.0, 1.0),
             contrast: within(self.contrast, -1.0, 1.0),
             color: within(self.color, -1.0, 1.0),
@@ -260,6 +276,8 @@ struct Numbers {
     effects: [f32; 4],
     colors: [f32; 4],
     clock: [f32; 4],
+    more: [f32; 4],
+    feel: [f32; 4],
 }
 
 struct Drawer {
@@ -286,6 +304,13 @@ struct Drawer {
     changed: bool,
     /// The effects' own time, in seconds. It stands still while the picture is held still.
     seconds: f32,
+    /// What the picture follows, as it is drawn now: where the mouse is in the place, from -1 to 1 each
+    /// way, then the beat and the loudness of the music, from 0 to 1. They glide, and never jump.
+    feel: [f32; 4],
+    /// Hears what the PC plays, while a picture follows the music.
+    listener: Option<Listener>,
+    /// Since when listening does not work. It is tried again now and then.
+    deaf_since: Option<Instant>,
     drawn: Instant,
     /// When it was last made sure that the screens are still where they were.
     checked: Instant,
@@ -339,6 +364,9 @@ impl Drawer {
             failed: false,
             changed: false,
             seconds: 0.0,
+            feel: [0.0; 4],
+            listener: None,
+            deaf_since: None,
             drawn: Instant::now(),
             checked: Instant::now(),
         })
@@ -401,14 +429,20 @@ impl Drawer {
                     PAUSE if mine => {
                         self.paused = message.wParam.0 != 0;
                         self.drawn = Instant::now();
+                        if self.paused {
+                            // Nothing listens while nothing moves.
+                            self.listener = None;
+                        }
                     }
                     _ => {
                         DispatchMessageW(&message);
                     }
                 }
             }
-            let moving = self.how.look.moves() && !self.paused;
-            if self.picture.is_none() || self.failed || !(moving || self.changed) {
+            let there = self.picture.is_some() && !self.failed;
+            let flowing = there && !self.paused && self.how.look.flows();
+            let following = there && !self.paused && self.how.look.follows();
+            if !(flowing || following || (there && self.changed)) {
                 let _ = WaitMessage();
                 continue;
             }
@@ -418,14 +452,25 @@ impl Drawer {
                     return;
                 }
             }
-            if !self.changed {
+            if self.changed {
+                self.draw(tell);
+            } else if flowing {
                 // The screen sets the pace, and every second or third of its pictures gets a new drawing.
                 self.wait_for_screen();
                 if self.drawn.elapsed() + Duration::from_millis(3) < FRAME {
                     continue;
                 }
+                if following {
+                    self.feel_now();
+                }
+                self.draw(tell);
+            } else {
+                // Only the music and the mouse move it: a look thirty times a second, and a drawing when one of them changed.
+                MsgWaitForMultipleObjects(None, false, FRAME.as_millis() as u32, QS_ALLINPUT);
+                if self.feel_now() {
+                    self.draw(tell);
+                }
             }
-            self.draw(tell);
         }
     }
 
@@ -439,6 +484,55 @@ impl Drawer {
                 && GetWindowRect(output.window, &mut now).is_ok()
                 && (now.left, now.top, now.right, now.bottom) == (screen.left, screen.top, screen.left + screen.width, screen.top + screen.height)
         })
+    }
+
+    /// Looks where the mouse is and how loud the music is, and lets what the picture feels glide towards
+    /// that. Says whether it changed enough to be seen.
+    unsafe fn feel_now(&mut self) -> bool {
+        let look = self.how.look;
+        let mut aim = [0.0f32; 4];
+        if look.mouse > 0.0 {
+            let mut at = POINT::default();
+            if GetCursorPos(&mut at).is_ok() {
+                let (left, top, wide, high) = self.place();
+                aim[0] = ((at.x - left) as f32 / wide as f32 * 2.0 - 1.0).clamp(-1.0, 1.0);
+                aim[1] = ((at.y - top) as f32 / high as f32 * 2.0 - 1.0).clamp(-1.0, 1.0);
+            }
+        }
+        if look.music > 0.0 {
+            if self.listener.is_none() && self.deaf_since.is_none_or(|since| since.elapsed() > Duration::from_secs(3)) {
+                self.listener = Listener::open().ok();
+                self.deaf_since = self.listener.is_none().then(Instant::now);
+            }
+            match self.listener.as_mut().map(|listener| listener.look()) {
+                Some(Ok(bars)) => {
+                    // The beat is in the low tones, which are the first bars.
+                    aim[2] = bars[..8].iter().sum::<f32>() / 8.0;
+                    aim[3] = bars.iter().sum::<f32>() / bars.len() as f32;
+                }
+                // The device is gone, or another one is the usual one now.
+                Some(Err(_)) => self.listener = None,
+                None => {}
+            }
+        } else {
+            self.listener = None;
+        }
+        let mut changed = false;
+        for (at, (now, aim)) in self.feel.iter_mut().zip(aim).enumerate() {
+            // The mouse glides. A beat comes at once and fades slowly.
+            let pull = match at {
+                0 | 1 => 0.14,
+                2 if aim > *now => 0.6,
+                _ => 0.16,
+            };
+            let mut next = *now + (aim - *now) * pull;
+            if (aim - next).abs() < 0.001 {
+                next = aim;
+            }
+            changed |= (next - *now).abs() > 0.0004;
+            *now = next;
+        }
+        changed
     }
 
     /// Waits until the screen has shown a picture.
@@ -543,6 +637,8 @@ impl Drawer {
                     effects: [look.waves, look.light, look.rain, look.snow],
                     colors: [look.brightness, look.contrast, look.color, look.hue],
                     clock: [self.seconds, wide as f32 / high, 0.0, 0.0],
+                    more: [look.depth, look.music, look.mouse, 0.0],
+                    feel: self.feel,
                 };
                 context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
                 context.Draw(3, 0);
@@ -651,6 +747,8 @@ cbuffer Numbers : register(b0) {
     float4 effects;  // waves, light, rain, snow, each from 0 to 1
     float4 colors;   // brightness, contrast, color (each from -1 to 1), turn of the colors in degrees
     float4 clock;    // seconds, and the width of the place in its heights
+    float4 more;     // 3D, music, mouse: how strong each is, from 0 to 1
+    float4 feel;     // where the mouse is, from -1 to 1 each way, then the beat and the loudness of the music, from 0 to 1
 };
 
 struct Corner {
@@ -684,23 +782,46 @@ float cloud(float2 seed) {
 
 float4 paint(Corner corner) : SV_Target {
     float seconds = clock.x;
-    // This point in the whole place, and in the picture.
+    // This point in the whole place.
     float2 here = place.xy + corner.at * place.zw;
-    float2 spot = from.xy + corner.at * from.zw;
+    // How much of the picture one height of the place shows, and the picture's point at the place's corner.
+    float2 per = from.zw / place.zw;
+    float2 start = from.xy - place.xy * per;
+    // What it follows, each as strong as was chosen.
+    float2 mouse = feel.xy * more.z;
+    float beat = feel.z * more.y;
+    float loud = feel.w * more.y;
 
-    // Waves: every point takes its color from a little beside itself, and that little flows.
+    // 3D: the picture is a sheet in space. It leans slowly by itself, and towards the mouse. The side
+    // that comes nearer grows, the other one shrinks, and it is drawn a little larger so that no edge shows.
+    float2 seen = here;
+    [branch] if (more.x > 0.0) {
+        float2 middle = float2(clock.y, 1.0) * 0.5;
+        float2 off = (here - middle) / middle;
+        float2 lean = more.x * 0.08 * (0.5 * float2(sin(seconds * 0.31), cos(seconds * 0.23)) + mouse);
+        float most = more.x * 0.08 * (1.0 + 2.0 * more.z);
+        seen = middle + off / (1.0 + dot(off, lean)) * (1.0 - most) * middle;
+    }
+    float2 spot = start + seen * per;
+
+    // Drawn a little larger, so that the edges never show what lies outside the picture when the waves
+    // and the mouse push it about. A beat brings it nearer for a moment.
+    float2 reach = effects.x * 0.011 * per;
+    float2 room = reach * (1.0 + 1.5 * more.y) + more.z * 0.02 * per;
+    spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * room) * (1.0 - 0.03 * beat);
+    // The picture goes a little the other way than the mouse, as when you look around.
+    spot += mouse * 0.02 * per;
+
+    // Waves: every point takes its color from a little beside itself, and that little flows. Loud music makes them higher.
     [branch] if (effects.x > 0.0) {
-        float2 reach = effects.x * 0.011 * from.zw / place.zw;
         float2 flow = here * 4.5;
         float2 push = float2(cloud(flow + float2(0.0, seconds * 0.33)), cloud(flow * 1.3 + float2(31.7, -seconds * 0.27))) - 0.5;
         push += 0.3 * float2(sin(here.y * 19.0 + seconds * 1.3), cos(here.x * 15.0 + seconds * 1.05));
-        // Drawn a little larger, so that the edges never show what lies outside the picture.
-        spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * reach);
-        spot += push * reach;
+        spot += push * reach * (1.0 + 1.5 * loud);
     }
     float3 color = picture.Sample(smooth, spot).rgb;
 
-    // The colors.
+    // The colors. A beat makes the picture brighter for a moment.
     [branch] if (colors.w != 0.0) {
         float turn = radians(colors.w);
         float3 axis = float3(0.57735, 0.57735, 0.57735);
@@ -709,26 +830,29 @@ float4 paint(Corner corner) : SV_Target {
     float grey = dot(color, float3(0.299, 0.587, 0.114));
     color = lerp(float3(grey, grey, grey), color, 1.0 + colors.z);
     color = (color - 0.5) * (1.0 + colors.y) + 0.5;
-    color = saturate(color * (1.0 + colors.x));
+    color = saturate(color * (1.0 + colors.x) * (1.0 + 0.22 * beat));
 
-    // Light: beams from a sun above the picture, which drift and breathe.
+    // Light: beams from a sun above the picture, which drift and breathe. The sun moves a little with the
+    // mouse, and a beat makes the beams stronger.
     [branch] if (effects.y > 0.0) {
-        float2 away = here - float2(clock.y * 0.2, -0.32);
+        float2 away = here - float2(clock.y * (0.2 + 0.1 * mouse.x), -0.32);
         float turn = atan2(away.x, away.y);
         float beams = cloud(float2(turn * 7.0 + seconds * 0.045, seconds * 0.09)) * 0.65 + cloud(float2(turn * 19.0 - seconds * 0.06, 9.0 + seconds * 0.15)) * 0.35;
         beams = smoothstep(0.36, 0.84, beams);
         float near = saturate(1.0 - length(away) / 1.75);
         float glow = (beams * near * near + 0.22 * near * near * near) * (0.86 + 0.14 * sin(seconds * 0.55));
-        float3 shine = float3(1.0, 0.92, 0.76) * saturate(glow * effects.y * 0.75);
+        float3 shine = float3(1.0, 0.92, 0.76) * saturate(glow * effects.y * 0.75 * (1.0 + 1.5 * beat));
         color = 1.0 - (1.0 - color) * (1.0 - shine);
     }
 
-    // Rain: three sheets of short streaks, the nearer ones larger and faster.
+    // Rain: three sheets of short streaks, the nearer ones larger and faster. What is nearer also goes
+    // further aside when the mouse moves, which gives the picture depth.
     [branch] if (effects.z > 0.0) {
         float wet = 0.0;
         for (int sheet = 0; sheet < 3; sheet++) {
             float size = 1.6 - 0.4 * sheet;
-            float2 grid = float2(here.x + here.y * 0.09, here.y) * float2(105.0, 4.0) / size;
+            float2 aside = here + mouse * 0.035 * size;
+            float2 grid = float2(aside.x + aside.y * 0.09, aside.y) * float2(105.0, 4.0) / size;
             float column = floor(grid.x);
             float lane = chance(float2(column, 3.0 + sheet));
             grid.y -= seconds * 5.5 * (0.75 + 0.5 * lane) + 17.0 * frac(lane * 91.7);
@@ -749,7 +873,7 @@ float4 paint(Corner corner) : SV_Target {
         float white = 0.0;
         for (int sheet = 0; sheet < 4; sheet++) {
             float boxes = 13.0 + 9.0 * sheet;
-            float2 grid = here * boxes;
+            float2 grid = here * boxes + mouse * 0.5;
             grid.y -= seconds * (1.5 + 0.3 * sheet);
             float row = floor(grid.y);
             grid.x += 0.37 * row + 0.22 * sin(seconds * 0.7 + row * 2.1 + sheet * 1.3);

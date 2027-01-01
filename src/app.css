@@ -46,7 +46,8 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 .pick > span:first-child { flex: 0 0 52px; }
 /* A picture's effects and colors: a slider for each. */
 #lookBox:not([hidden]) { display: flex; flex-direction: column; gap: 5px; }
-#lookBox h3 { margin: 6px 0 1px; font-size: 13px; font-weight: 600; }
+#lookBox summary { padding: 3px 0; font-size: 13px; font-weight: 600; cursor: pointer; }
+#lookBox details > label { margin-top: 5px; }
 .slide > span:first-child { flex-basis: 70px; font-size: 13px; }
 .slide input { flex: 1; min-width: 0; }
 #plainBtn { margin-top: 6px; }

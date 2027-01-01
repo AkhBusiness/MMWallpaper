@@ -306,6 +306,9 @@ $('resetBtn').addEventListener('click', () => {
 // ---- Wallpapers: the effects and colors of a picture ----
 
 const LOOKS = [...document.querySelectorAll('[data-look]')]
+const COLORS = ['brightness', 'contrast', 'color', 'hue']
+// The picture whose sliders are shown. The colors open by themselves when another picture comes that has some.
+let lookOfFile = null
 // The sliders go from 0 or -100 to 100, the app counts from 0 or -1 to 1. Only the hue is in degrees on both sides.
 const lookOf = (slider) => (slider.dataset.look === 'hue' ? Number(slider.value) : slider.value / 100)
 const sliderAt = (slider, look) => Math.round(slider.dataset.look === 'hue' ? look.hue : look[slider.dataset.look] * 100)
@@ -592,6 +595,10 @@ function update() {
     $('soundLine').hidden = Boolean(look)
     $('volume').hidden = page || Boolean(look)
     $('lookBox').hidden = !look
+    if (look && lookOfFile !== row.video.file) {
+      lookOfFile = row.video.file
+      $('colorsBox').open = COLORS.some((name) => look[name] !== 0)
+    }
     if (look) {
       // Not the one that is being moved: the app's answer would pull it back a step.
       for (const slider of LOOKS) if (document.activeElement !== slider) slider.value = sliderAt(slider, look)
