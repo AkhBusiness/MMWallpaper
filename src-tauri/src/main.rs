@@ -566,6 +566,9 @@ struct Planned {
 struct Widget {
     kind: &'static str,
     on: bool,
+    /// Which of its designs it has on this screen, and how many there are.
+    design: u8,
+    designs: u8,
     x: f32,
     y: f32,
     width: f32,
@@ -739,8 +742,9 @@ fn state(shared: State<Shared>) -> Everything {
                 .iter()
                 .map(|(name, kind)| {
                     let place = *these.of(*kind);
-                    let [x, y, width, height] = widgets::shape(*kind, place, &screen, these.glass);
-                    Widget { kind: name, on: place.on, x, y, width, height }
+                    let design = these.design(*kind);
+                    let [x, y, width, height] = widgets::shape(*kind, design, place, &screen, these.glass);
+                    Widget { kind: name, on: place.on, design, designs: widgets::designs(*kind), x, y, width, height }
                 })
                 .collect();
             let options = options.get(&place).copied().unwrap_or_default();
@@ -1362,17 +1366,20 @@ fn set_autostart(on: bool, shared: State<Shared>) -> Result<(), Failure> {
     autostart::set(shared.name, on).map_err(|_| Failure { error: "Windows did not let MMWallpaper change this.".into() })
 }
 
-/// Switches a widget of a screen on or off, or moves it. While it is being dragged, `keep` is false:
+/// Switches a widget of a screen on or off, moves it, or gives it another design. While it is being dragged, `keep` is false:
 /// the widget follows at once, and the settings file is only written when it is let go.
 // Not on a thread of its own: while a slider or a widget is moved, its steps come quickly, and they must be taken in the order they came.
 #[tauri::command]
-fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y: Option<f32>, glass: Option<bool>, keep: bool, app: AppHandle, shared: State<Shared>) {
+fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y: Option<f32>, glass: Option<bool>, design: Option<u8>, keep: bool, app: AppHandle, shared: State<Shared>) {
     let Some((_, kind)) = KINDS.iter().find(|(name, _)| *name == kind) else { return };
     let part = |value: Option<f32>, now: f32| value.filter(|v| v.is_finite()).map_or(now, |v| v.clamp(0.0, 1.0));
     let mut chosen = shared.chosen.lock().unwrap();
     let these = chosen.entry(screen).or_default();
     // The glass is one choice for all widgets of the screen.
     these.glass = glass.unwrap_or(these.glass);
+    if let Some(design) = design {
+        these.set_design(*kind, design);
+    }
     let place = these.of(*kind);
     *place = widgets::Place { on: on.unwrap_or(place.on), x: part(x, place.x), y: part(y, place.y) };
     let text = serde_json::to_string(&*chosen).unwrap_or_default();

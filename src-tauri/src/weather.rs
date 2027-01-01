@@ -39,7 +39,22 @@ pub struct Report {
     pub low: f32,
     /// A few words, such as "Partly cloudy".
     pub words: &'static str,
+    /// The kind of sky, and whether it is day there, for a drawn picture of the weather.
+    pub sky: Sky,
+    pub day: bool,
     pub fahrenheit: bool,
+}
+
+/// The kinds of sky that a picture of the weather can show.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize)]
+pub enum Sky {
+    Clear,
+    Partly,
+    Cloudy,
+    Fog,
+    Rain,
+    Snow,
+    Storm,
 }
 
 static NOW: Mutex<Option<Report>> = Mutex::new(None);
@@ -99,14 +114,31 @@ fn report(answer: &str, place: &Place, fahrenheit: bool) -> Option<Report> {
     let now = all.get("current")?;
     let today = all.get("daily")?;
     let first = |list: &str| today.get(list)?.as_array()?.first()?.as_f64();
+    let code = now.get("weather_code")?.as_u64()?;
+    let day = now.get("is_day").and_then(|day| day.as_u64()) != Some(0);
     Some(Report {
         place: place.name.clone(),
         temperature: now.get("temperature_2m")?.as_f64()? as f32,
         high: first("temperature_2m_max")? as f32,
         low: first("temperature_2m_min")? as f32,
-        words: words(now.get("weather_code")?.as_u64()?, now.get("is_day").and_then(|day| day.as_u64()) != Some(0)),
+        words: words(code, day),
+        sky: sky(code),
+        day,
         fahrenheit,
     })
+}
+
+/// The kind of sky for the service's number. What has no picture of its own counts as cloudy.
+fn sky(code: u64) -> Sky {
+    match code {
+        0 | 1 => Sky::Clear,
+        2 => Sky::Partly,
+        45 | 48 => Sky::Fog,
+        51..=67 | 80..=82 => Sky::Rain,
+        71..=77 | 85 | 86 => Sky::Snow,
+        95..=99 => Sky::Storm,
+        _ => Sky::Cloudy,
+    }
 }
 
 /// The weather in a few words. The service gives a number, by the list that weather stations all over the world use.
@@ -194,7 +226,8 @@ mod tests {
 
         let weather = r#"{"latitude":51.51,"current":{"time":"2027-01-01T17:15","interval":900,"temperature_2m":2.6,"weather_code":3,"is_day":0},"daily":{"time":["2027-01-01"],"temperature_2m_max":[4.6],"temperature_2m_min":[2.3]}}"#;
         let report = report(weather, &found[0].place, false).unwrap();
-        assert_eq!(report, Report { place: "London".into(), temperature: 2.6, high: 4.6, low: 2.3, words: "Cloudy", fahrenheit: false });
+        assert_eq!(report, Report { place: "London".into(), temperature: 2.6, high: 4.6, low: 2.3, words: "Cloudy", sky: Sky::Cloudy, day: false, fahrenheit: false });
+        assert_eq!([0, 2, 48, 63, 81, 75, 86, 96, 3, 1000].map(sky), [Sky::Clear, Sky::Partly, Sky::Fog, Sky::Rain, Sky::Rain, Sky::Snow, Sky::Snow, Sky::Storm, Sky::Cloudy, Sky::Cloudy]);
         assert!(super::report(r#"{"error":true,"reason":"out of range"}"#, &found[0].place, false).is_none());
         assert_eq!((words(0, true), words(0, false), words(63, true), words(1234, true)), ("Sunny", "Clear", "Rain", ""));
     }

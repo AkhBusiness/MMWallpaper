@@ -24,13 +24,14 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.15.0 | Widgets, part 2: a glass plate behind each widget, see-through and blurred (over a web page only see-through), and clock digits that roll softly when the time changes | Done |
 | 0.16.0 | Widgets, part 3: more widgets: processor and memory, and the weather for a typed city (from Open-Meteo, as the owner chose). Song name *(to decide: the owner took music out of the app in 0.15.1)* | Done |
 | 0.17.0 | Scenes, part 3: real 3D models in a scene. A model is a GLB file and becomes a layer: it can turn by itself, show any side, be seen from above or below, and be lit from the left or the right. Its own colors, pictures, glass and cut-out parts are shown. Not read: a model's own movement, how shiny it is, and models packed with Draco or Meshopt. | Done |
-| 0.18.0 | Themes: one package that sets a wallpaper, the widgets, Windows' colors (accent color, light or dark) and icons (desktop, folders, This PC, Recycle Bin, mouse pointers), with a way to put everything back. The Start menu only gets its color and its place, left or middle: Windows allows no more. Themes are files that are brought in one by one. | Planned |
-| 0.19.0 | Online library: browse, search, download, and share your own wallpapers, scenes and themes *(to decide: where it lives)* | Planned |
-| 0.20.0 | Screensaver, and the Windows lock screen | Planned |
-| 0.21.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
-| 0.22.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
-| 0.23.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
-| 0.24.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped. Softer movement in the window: tabs, tiles and dragging glide instead of jumping. | Planned |
+| 0.18.0 | Widgets, part 4: several designs to choose from, for each screen. Clock: digits, hands, cards, day. Processor and memory: bars, rings, graph. Weather: words, picture of the sky, one line. Asked for by the owner, so themes moved down by one. | Built, waiting for the owner's test |
+| 0.19.0 | Themes: one package that sets a wallpaper, the widgets, Windows' colors (accent color, light or dark) and icons (desktop, folders, This PC, Recycle Bin, mouse pointers), with a way to put everything back. The Start menu only gets its color and its place, left or middle: Windows allows no more. Themes are files that are brought in one by one. | Planned |
+| 0.20.0 | Online library: browse, search, download, and share your own wallpapers, scenes and themes *(to decide: where it lives)* | Planned |
+| 0.21.0 | Screensaver, and the Windows lock screen | Planned |
+| 0.22.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
+| 0.23.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
+| 0.24.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
+| 0.25.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped. Softer movement in the window: tabs, tiles and dragging glide instead of jumping. | Planned |
 | 1.0.0 | First public release, once all of the above work | Planned |
 
 ## Left out

@@ -122,6 +122,9 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 .pills { margin-top: 14px; }
 .pills button { border-radius: 16px; }
 #switches { flex-wrap: wrap; gap: 10px 18px; margin-top: 14px; }
+/* A switch with the choice of design that belongs to it. */
+#switches .pair { display: inline-flex; align-items: center; gap: 8px; }
+#switches .pair select { width: auto; }
 #weatherBox { margin-top: 4px; }
 #weatherBox p { margin: 8px 0 0; }
 #weatherFound:empty { display: none; }

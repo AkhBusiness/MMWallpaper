@@ -333,6 +333,8 @@ $('plainBtn').addEventListener('click', () => setLook(Object.fromEntries(LOOKS.m
 
 // Each with its name, and a shorter one where the name does not fit the widget's small box.
 const WIDGETS = [['clock', 'Clock'], ['bars', 'Sound bars'], ['meter', 'Processor and memory', 'Processor'], ['weather', 'Weather']]
+// The designs that a kind of widget has, in the order the app knows them by. The sound bars have one.
+const DESIGNS = { clock: ['Digits', 'Hands', 'Cards', 'Day'], meter: ['Bars', 'Rings', 'Graph'], weather: ['Words', 'Picture', 'One line'] }
 // The widget that is being dragged now. What the app says about its place is not followed meanwhile.
 let dragged = null
 const parts = new Map()
@@ -355,12 +357,25 @@ for (const [kind, title, short = title] of WIDGETS) {
   })
   const line = el('label', 'check')
   line.append(check, el('span', '', title))
-  $('switches').append(line)
+  // Beside the switch: which design the widget has, where there is more than one.
+  let design = null
+  if (DESIGNS[kind]) {
+    design = el('select')
+    design.setAttribute('aria-label', `Design of the ${title.toLowerCase()}`)
+    design.title = `How the ${title.toLowerCase()} looks`
+    fill(design, DESIGNS[kind].map((name, number) => [number, name]))
+    design.addEventListener('change', () => api.setWidget(widgetScreen, kind, { design: Number(design.value) }).then(refresh))
+    const pair = el('span', 'pair')
+    pair.append(line, design)
+    $('switches').append(pair)
+  } else {
+    $('switches').append(line)
+  }
   const box = el('button', 'box', short)
   box.title = `Drag the ${title.toLowerCase()} to its place`
   makeWidgetDraggable(box, kind)
   $('stage').append(box)
-  parts.set(kind, { check, box })
+  parts.set(kind, { check, box, design })
 }
 
 // One more switch: whether this screen's widgets lie on plates of glass.
@@ -682,9 +697,14 @@ function update() {
   if (screen) {
     $('stage').style.aspectRatio = `${screen.width} / ${screen.height}`
     for (const widget of screen.widgets) {
-      const { check, box } = parts.get(widget.kind)
+      const { check, box, design } = parts.get(widget.kind)
       check.checked = widget.on
       box.hidden = !widget.on
+      if (design) {
+        // The design can be chosen while the widget is on.
+        design.disabled = !widget.on
+        if (document.activeElement !== design) design.value = String(widget.design)
+      }
       if (dragged !== widget.kind) put(box, widget)
     }
     glass.checked = screen.glass

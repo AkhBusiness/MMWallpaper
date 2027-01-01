@@ -27,11 +27,16 @@ use windows::{
     core::{w, Interface, PCWSTR},
     Win32::{
         Foundation::{FILETIME, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_LONGDATE, TIME_NOSECONDS},
+        Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_LONGDATE, DATE_MONTHDAY, TIME_NOSECONDS},
         Graphics::{
             Direct2D::{
-                Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U},
-                D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Effect, ID2D1Factory1, ID2D1ImageBrush, ID2D1SolidColorBrush, CLSID_D2D1GaussianBlur,
+                Common::{
+                    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
+                    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
+                },
+                D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Effect, ID2D1Factory1, ID2D1ImageBrush, ID2D1SolidColorBrush, ID2D1StrokeStyle1, CLSID_D2D1GaussianBlur,
+                D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND,
+                D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE,
                 D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
                 D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_IMAGE_BRUSH_PROPERTIES, D2D1_INTERPOLATION_MODE_LINEAR,
@@ -42,7 +47,7 @@ use windows::{
             DirectComposition::{DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual},
             DirectWrite::{
                 DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
                 DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP,
             },
             Dxgi::{
@@ -68,7 +73,7 @@ use windows::{
         },
     },
 };
-use windows_numerics::Matrix3x2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -97,6 +102,10 @@ pub struct Chosen {
     pub weather: Place,
     /// Whether each widget lies on a plate of glass.
     pub glass: bool,
+    /// Which design the clock, the meter and the weather have here: 0 is the first one.
+    pub clock_design: u8,
+    pub meter_design: u8,
+    pub weather_design: u8,
 }
 
 impl Default for Chosen {
@@ -107,7 +116,20 @@ impl Default for Chosen {
             meter: Place { on: false, x: 0.16, y: 0.5 },
             weather: Place { on: false, x: 0.84, y: 0.5 },
             glass: true,
+            clock_design: 0,
+            meter_design: 0,
+            weather_design: 0,
         }
+    }
+}
+
+/// How many designs a kind of widget has. The first is the one from before there was a choice.
+/// Clock: digits, hands, cards, day. Meter: bars, rings, graph. Weather: words, picture, one line.
+pub fn designs(kind: Kind) -> u8 {
+    match kind {
+        Kind::Clock => 4,
+        Kind::Meter | Kind::Weather => 3,
+        Kind::Bars => 1,
     }
 }
 
@@ -121,8 +143,37 @@ impl Chosen {
         }
     }
 
-    pub fn all(&self) -> [(Kind, Place); 4] {
-        [(Kind::Clock, self.clock), (Kind::Bars, self.bars), (Kind::Meter, self.meter), (Kind::Weather, self.weather)]
+    /// Which design a kind of widget has here. One that does not exist counts as the first.
+    pub fn design(&self, kind: Kind) -> u8 {
+        let design = match kind {
+            Kind::Clock => self.clock_design,
+            Kind::Meter => self.meter_design,
+            Kind::Weather => self.weather_design,
+            Kind::Bars => 0,
+        };
+        if design < designs(kind) { design } else { 0 }
+    }
+
+    pub fn set_design(&mut self, kind: Kind, design: u8) {
+        let design = if design < designs(kind) { design } else { 0 };
+        match kind {
+            Kind::Clock => self.clock_design = design,
+            Kind::Meter => self.meter_design = design,
+            Kind::Weather => self.weather_design = design,
+            Kind::Bars => {}
+        }
+    }
+
+    pub fn all(&self) -> [(Kind, Place, u8); 4] {
+        [Kind::Clock, Kind::Bars, Kind::Meter, Kind::Weather].map(|kind| {
+            let place = match kind {
+                Kind::Clock => self.clock,
+                Kind::Bars => self.bars,
+                Kind::Meter => self.meter,
+                Kind::Weather => self.weather,
+            };
+            (kind, place, self.design(kind))
+        })
     }
 }
 
@@ -138,14 +189,30 @@ pub struct Layout {
 }
 
 /// The size of what a widget shows, without its plate, in pixels. It grows with the screen.
-fn inner(kind: Kind, screen: &Screen) -> (i32, i32) {
+fn inner(kind: Kind, design: u8, screen: &Screen) -> (i32, i32) {
     let (width, height) = (screen.width as f32, screen.height as f32);
-    match kind {
-        Kind::Clock => ((clock_text_size(screen) * 5.4).min(width) as i32, (clock_text_size(screen) * 1.85) as i32),
-        Kind::Bars => ((width * 0.36) as i32, (height * 0.15) as i32),
-        Kind::Meter => ((width * 0.17) as i32, (height * 0.1) as i32),
-        Kind::Weather => ((width * 0.19) as i32, (height * 0.1) as i32),
-    }
+    let digits = clock_text_size(screen);
+    let (wide, high) = match (kind, design) {
+        // Hands: a round face, with the month and the day under it.
+        (Kind::Clock, 1) => (height * 0.2, height * 0.2 + digits * 0.27 * 1.7),
+        // Cards: the hours and the minutes each on a card, and the date under them.
+        (Kind::Clock, 2) => (digits * 5.4, digits * 1.3 + digits * 0.27 * 2.0),
+        // Day: the day of the week in large letters, and under it the date and the time.
+        (Kind::Clock, 3) => (digits * 5.4, digits * 0.8 * 1.25 + digits * 0.36 * 1.7),
+        (Kind::Clock, _) => (digits * 5.4, digits * 1.85),
+        (Kind::Bars, _) => (width * 0.36, height * 0.15),
+        // Rings: two rings side by side, each with its name under it.
+        (Kind::Meter, 1) => (height * 0.27, height * 0.11 + height * 0.02 * 1.7),
+        // Graph: how busy the processor was in the last minute.
+        (Kind::Meter, 2) => (width * 0.17, height * 0.125),
+        (Kind::Meter, _) => (width * 0.17, height * 0.1),
+        // Picture: the sky drawn, with the numbers beside and under it.
+        (Kind::Weather, 1) => (width * 0.19, height * 0.05 * 1.5 + height * 0.021 * 3.1),
+        // One line.
+        (Kind::Weather, 2) => (width * 0.23, height * 0.024 * 1.5),
+        (Kind::Weather, _) => (width * 0.19, height * 0.1),
+    };
+    (wide.min(width) as i32, high as i32)
 }
 
 /// The room between the edge of a glass plate and what lies on it. None without glass.
@@ -154,8 +221,8 @@ fn room(screen: &Screen, glass: bool) -> i32 {
 }
 
 /// The size of a widget on a screen, with its plate if it has one, in pixels.
-pub fn size(kind: Kind, screen: &Screen, glass: bool) -> (i32, i32) {
-    let (width, height) = inner(kind, screen);
+pub fn size(kind: Kind, design: u8, screen: &Screen, glass: bool) -> (i32, i32) {
+    let (width, height) = inner(kind, design, screen);
     let room = room(screen, glass);
     ((width + 2 * room).min(screen.width.max(1)), height + 2 * room)
 }
@@ -166,17 +233,17 @@ fn clock_text_size(screen: &Screen) -> f32 {
 }
 
 /// Where a widget is on its screen, in pixels from the screen's corner. It never leaves the screen.
-fn corner(kind: Kind, place: Place, screen: &Screen, glass: bool) -> (i32, i32) {
-    let (width, height) = size(kind, screen, glass);
+fn corner(kind: Kind, design: u8, place: Place, screen: &Screen, glass: bool) -> (i32, i32) {
+    let (width, height) = size(kind, design, screen, glass);
     let left = (place.x * screen.width as f32) as i32 - width / 2;
     let top = (place.y * screen.height as f32) as i32 - height / 2;
     (left.clamp(0, (screen.width - width).max(0)), top.clamp(0, (screen.height - height).max(0)))
 }
 
 /// Where a widget is and how big, all as parts of its screen from 0 to 1: the middle's x and y, the width and the height.
-pub fn shape(kind: Kind, place: Place, screen: &Screen, glass: bool) -> [f32; 4] {
-    let (width, height) = size(kind, screen, glass);
-    let (left, top) = corner(kind, place, screen, glass);
+pub fn shape(kind: Kind, design: u8, place: Place, screen: &Screen, glass: bool) -> [f32; 4] {
+    let (width, height) = size(kind, design, screen, glass);
+    let (left, top) = corner(kind, design, place, screen, glass);
     let (all_wide, all_high) = (screen.width.max(1) as f32, screen.height.max(1) as f32);
     [(left as f32 + width as f32 / 2.0) / all_wide, (top as f32 + height as f32 / 2.0) / all_high, width as f32 / all_wide, height as f32 / all_high]
 }
@@ -248,6 +315,15 @@ struct Tools {
     tint: ID2D1SolidColorBrush,
     dark: ID2D1SolidColorBrush,
     edge: ID2D1SolidColorBrush,
+    /// For the designs: the sun, rain, a cloud behind a cloud, the cards of the clock, and its second hand.
+    sun: ID2D1SolidColorBrush,
+    wet: ID2D1SolidColorBrush,
+    grey: ID2D1SolidColorBrush,
+    cards: ID2D1SolidColorBrush,
+    accent: ID2D1SolidColorBrush,
+    /// Makes shapes that are not a box or a circle, and the way lines get round ends.
+    shapes: ID2D1Factory1,
+    round: ID2D1StrokeStyle1,
     letters: IDWriteFactory,
     /// Lays the surfaces into the windows.
     layers: IDCompositionDevice,
@@ -262,6 +338,7 @@ impl Tools {
         let shapes: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
         let pen = shapes.CreateDevice(&shared)?.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
         let color = |r: f32, g: f32, b: f32, a: f32| pen.CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a }, None);
+        let ends = D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() };
         Ok(Self {
             surfaces: shared.GetAdapter()?.GetParent()?,
             white: color(1.0, 1.0, 1.0, 0.96)?,
@@ -269,6 +346,14 @@ impl Tools {
             tint: color(0.03, 0.04, 0.07, 0.24)?,
             dark: color(0.03, 0.04, 0.07, 0.46)?,
             edge: color(1.0, 1.0, 1.0, 0.26)?,
+            sun: color(1.0, 0.8, 0.3, 0.98)?,
+            wet: color(0.55, 0.8, 1.0, 0.98)?,
+            grey: color(0.72, 0.76, 0.82, 0.96)?,
+            cards: color(0.05, 0.06, 0.09, 0.78)?,
+            // The app's own light color.
+            accent: color(1.0, 0.675, 0.51, 1.0)?,
+            round: shapes.CreateStrokeStyle(&ends, None)?,
+            shapes,
             pen,
             letters: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
             layers: DCompositionCreateDevice(&shared)?,
@@ -415,6 +500,10 @@ struct Layer {
 /// One widget.
 struct Item {
     kind: Kind,
+    /// Which of the kind's designs it is.
+    design: u8,
+    /// For the graph: how busy the processor was at each of the last looks, the newest last.
+    history: Vec<f32>,
     /// Its size with its plate, the size of what lies on the plate, and the room around that.
     size: (i32, i32),
     inner: (i32, i32),
@@ -453,6 +542,8 @@ struct Drawer {
     times: Option<(u64, u64, Instant)>,
     /// How busy the processor is and how full the memory, each from 0 to 1.
     load: [f32; 2],
+    /// How busy the processor was at each of the last sixty looks, for the graph.
+    history: std::collections::VecDeque<f32>,
 }
 
 impl Drawer {
@@ -516,7 +607,7 @@ impl Drawer {
     }
 
     unsafe fn arrange_or_fail(&mut self) -> windows::core::Result<()> {
-        let wanted: Vec<&Layout> = self.layouts.iter().filter(|layout| layout.chosen.all().iter().any(|(_, place)| place.on)).collect();
+        let wanted: Vec<&Layout> = self.layouts.iter().filter(|layout| layout.chosen.all().iter().any(|(_, place, _)| place.on)).collect();
         // The wallpapers draw their small copies only for screens that have glass.
         behind::want(wanted.iter().filter(|layout| layout.chosen.glass && !layout.page).map(|layout| layout.screen.id.clone()).collect());
         // Away with the windows of screens that have no widgets any more, or have changed. A window is
@@ -535,12 +626,22 @@ impl Drawer {
             self.tools = Some(Tools::new()?);
         }
         // The processor and the memory are only looked at while a meter shows them, about once a second.
-        if wanted.iter().any(|layout| layout.chosen.meter.on) {
-            Self::measure(&mut self.times, &mut self.load);
+        let measured = if wanted.iter().any(|layout| layout.chosen.meter.on) {
+            let anew = Self::measure(&mut self.times, &mut self.load);
+            if anew {
+                if self.history.len() >= 60 {
+                    self.history.pop_front();
+                }
+                self.history.push_back(self.load[0]);
+            }
+            anew
         } else {
             self.times = None;
-        }
+            self.history.clear();
+            false
+        };
         let load = self.load;
+        let history: Vec<f32> = self.history.iter().copied().collect();
         let report = weather::now();
         let tools = self.tools.as_ref().unwrap();
         let (parent, icons) = wallpaper::desktop()?;
@@ -563,10 +664,11 @@ impl Drawer {
 
             let glass = layout.chosen.glass;
             let new_behind = glass && look_behind(tools, layer, layout.page, &screens);
-            for (kind, place) in layout.chosen.all() {
+            for (kind, place, design) in layout.chosen.all() {
                 let mut found = layer.items.iter().position(|item| item.kind == kind);
-                // A widget whose plate came or went has another size: it is made anew.
-                if let Some(at) = found.filter(|at| !place.on || layer.items[*at].size != size(kind, &layout.screen, glass)) {
+                // A widget whose plate came or went has another size, and one with another design is
+                // another widget: it is made anew.
+                if let Some(at) = found.filter(|at| !place.on || layer.items[*at].design != design || layer.items[*at].size != size(kind, design, &layout.screen, glass)) {
                     layer.root.RemoveVisual(&layer.items.remove(at).piece)?;
                     changed = true;
                     found = None;
@@ -577,7 +679,7 @@ impl Drawer {
                 let found = match found {
                     Some(found) => found,
                     None => {
-                        let item = make_item(tools, kind, &layout.screen, glass)?;
+                        let item = make_item(tools, kind, design, &layout.screen, glass)?;
                         layer.root.AddVisual(&item.piece, true, None)?;
                         layer.items.push(item);
                         changed = true;
@@ -585,7 +687,7 @@ impl Drawer {
                     }
                 };
                 let item = &mut layer.items[found];
-                let corner = corner(kind, place, &layout.screen, glass);
+                let corner = corner(kind, design, place, &layout.screen, glass);
                 if corner != item.corner {
                     item.corner = corner;
                     item.piece.SetOffsetX2(corner.0 as f32)?;
@@ -597,11 +699,12 @@ impl Drawer {
                 item.stale |= new_behind;
                 match kind {
                     Kind::Clock => {
-                        let text = clock_text();
+                        let text = clock_text(item.design);
                         if text != item.text {
                             let before = std::mem::replace(&mut item.text, text);
-                            // The first time there is nothing to roll away.
-                            item.was = (!before.is_empty()).then(|| (before, Instant::now()));
+                            // The first time there is nothing to roll away. And only digits roll: the
+                            // hands tick, and the day is written anew.
+                            item.was = (!before.is_empty() && matches!(item.design, 0 | 2)).then(|| (before, Instant::now()));
                             item.stale = true;
                         }
                     }
@@ -617,6 +720,11 @@ impl Drawer {
                         // Drawn again when a number on it would read differently.
                         if (0..2).any(|at| (load[at] * 100.0).round() != (item.load[at] * 100.0).round()) {
                             item.load = load;
+                            item.stale = true;
+                        }
+                        // The graph moves on with every look at the processor.
+                        if item.design == 2 && (measured || item.history.len() != history.len()) {
+                            item.history = history.clone();
                             item.stale = true;
                         }
                     }
@@ -636,18 +744,19 @@ impl Drawer {
         Ok(())
     }
 
-    /// Looks how busy the processor has been since the last look, and how full the memory is.
-    unsafe fn measure(times: &mut Option<(u64, u64, Instant)>, load: &mut [f32; 2]) {
+    /// Looks how busy the processor has been since the last look, and how full the memory is. Says
+    /// whether it looked: not when the last look was less than a second ago.
+    unsafe fn measure(times: &mut Option<(u64, u64, Instant)>, load: &mut [f32; 2]) -> bool {
         let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
         if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_err() {
-            return;
+            return false;
         }
         let whole = |time: FILETIME| (time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64;
         // The second number counts the time spent idle too.
         let (idle, all) = (whole(idle), whole(kernel) + whole(user));
         match *times {
             // Not more often than about once a second: over a shorter time the number jumps about.
-            Some((_, _, when)) if when.elapsed() < Duration::from_millis(900) => return,
+            Some((_, _, when)) if when.elapsed() < Duration::from_millis(900) => return false,
             Some((idle_before, all_before, _)) if all > all_before => {
                 let idle_part: f32 = idle.saturating_sub(idle_before) as f32 / (all - all_before) as f32;
                 load[0] = (1.0 - idle_part).clamp(0.0, 1.0);
@@ -659,6 +768,7 @@ impl Drawer {
         if GlobalMemoryStatusEx(&mut memory).is_ok() {
             load[1] = memory.dwMemoryLoad as f32 / 100.0;
         }
+        true
     }
 
     /// One step of what moves: the bars follow the sound, a digit rolls on, and glass follows the wallpaper behind it.
@@ -775,8 +885,8 @@ unsafe fn make_layer(tools: &Tools, parent: HWND, screen: &Screen) -> windows::c
     }
 }
 
-unsafe fn make_item(tools: &Tools, kind: Kind, screen: &Screen, glass: bool) -> windows::core::Result<Item> {
-    let size = size(kind, screen, glass);
+unsafe fn make_item(tools: &Tools, kind: Kind, design: u8, screen: &Screen, glass: bool) -> windows::core::Result<Item> {
+    let size = size(kind, design, screen, glass);
     let description = DXGI_SWAP_CHAIN_DESC1 {
         Width: size.0.max(1) as u32,
         Height: size.1.max(1) as u32,
@@ -804,7 +914,7 @@ unsafe fn make_item(tools: &Tools, kind: Kind, screen: &Screen, glass: bool) -> 
     let piece = tools.layers.CreateVisual()?;
     piece.SetContent(&surface)?;
     // Drawn for the first time once its place is known.
-    Ok(Item { kind, size, inner: inner(kind, screen), room: room(screen, glass), surface, paper, piece, corner: (i32::MIN, i32::MIN), text: String::new(), was: None, heights: [0.0; BARS], live: false, load: [0.0; 2], report: None, stale: true })
+    Ok(Item { kind, design, history: Vec::new(), size, inner: inner(kind, design, screen), room: room(screen, glass), surface, paper, piece, corner: (i32::MIN, i32::MIN), text: String::new(), was: None, heights: [0.0; BARS], live: false, load: [0.0; 2], report: None, stale: true })
 }
 
 /// Draws again every widget of a screen that has changed, and shows the result.
@@ -861,15 +971,212 @@ unsafe fn paint(tools: &Tools, behind: Option<&Behind>, item: &Item, screen: &Sc
     painted
 }
 
-/// The clock: the time in large digits and the date under it. When the time has just changed, the
-/// digits that differ roll: the old one goes up and fades, the new one comes up from below.
+/// One of the lines that a clock's text is made of (see `clock_text`).
+fn line(text: &str, number: usize) -> &str {
+    text.lines().nth(number).unwrap_or("")
+}
+
+fn at(x: f32, y: f32) -> Vector2 {
+    Vector2 { X: x, Y: y }
+}
+
+/// A round spot.
+unsafe fn spot(tools: &Tools, middle: (f32, f32), radius: f32, brush: &ID2D1SolidColorBrush) {
+    tools.pen.FillEllipse(&D2D1_ELLIPSE { point: at(middle.0, middle.1), radiusX: radius, radiusY: radius }, brush);
+}
+
+/// A line with round ends.
+unsafe fn stroke(tools: &Tools, from: (f32, f32), to: (f32, f32), thick: f32, brush: &ID2D1SolidColorBrush) {
+    tools.pen.DrawLine(at(from.0, from.1), at(to.0, to.1), brush, thick, &tools.round);
+}
+
+/// A part of a ring, with round ends: from the top and clockwise, `part` of the whole way round.
+unsafe fn ring(tools: &Tools, middle: (f32, f32), radius: f32, part: f32, thick: f32, brush: &ID2D1SolidColorBrush) -> windows::core::Result<()> {
+    let part = part.clamp(0.0, 1.0);
+    if part >= 0.999 {
+        tools.pen.DrawEllipse(&D2D1_ELLIPSE { point: at(middle.0, middle.1), radiusX: radius, radiusY: radius }, brush, thick, None);
+        return Ok(());
+    }
+    let turn = part.max(0.002) * std::f32::consts::TAU;
+    let path = tools.shapes.CreatePathGeometry()?;
+    let sink = path.Open()?;
+    sink.BeginFigure(at(middle.0, middle.1 - radius), D2D1_FIGURE_BEGIN_HOLLOW);
+    sink.AddArc(&D2D1_ARC_SEGMENT {
+        point: at(middle.0 + radius * turn.sin(), middle.1 - radius * turn.cos()),
+        size: D2D_SIZE_F { width: radius, height: radius },
+        rotationAngle: 0.0,
+        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+        arcSize: if part > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+    });
+    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+    sink.Close()?;
+    tools.pen.DrawGeometry(&path, brush, thick, &tools.round);
+    Ok(())
+}
+
+/// A filled shape with straight sides, from its corners.
+unsafe fn filled(tools: &Tools, corners: &[(f32, f32)], brush: &ID2D1SolidColorBrush) -> windows::core::Result<()> {
+    let Some((first, rest)) = corners.split_first() else { return Ok(()) };
+    let path = tools.shapes.CreatePathGeometry()?;
+    let sink = path.Open()?;
+    sink.BeginFigure(at(first.0, first.1), D2D1_FIGURE_BEGIN_FILLED);
+    sink.AddLines(&rest.iter().map(|corner| at(corner.0, corner.1)).collect::<Vec<_>>());
+    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink.Close()?;
+    tools.pen.FillGeometry(&path, brush, None);
+    Ok(())
+}
+
+/// The clock, in the design that was chosen for it.
 unsafe fn paint_clock(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    match item.design {
+        1 => paint_hands(tools, item, screen),
+        2 => paint_cards(tools, item, screen),
+        3 => paint_day(tools, item, screen),
+        _ => paint_digits(tools, item, screen),
+    }
+}
+
+/// The clock with hands: a round face with a mark for every hour, three hands, and under it the
+/// month and the day. The second hand ticks.
+unsafe fn paint_hands(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let small = clock_text_size(screen) * 0.27;
+    let width = item.inner.0 as f32;
+    let across = (item.inner.1 as f32 - small * 1.7).min(width);
+    let (middle, radius) = ((width / 2.0, across / 2.0), across / 2.0 - 2.0);
+    let thick = (radius * 0.035).max(1.5);
+    let numbers: Vec<f32> = line(&item.text, 4).split(' ').filter_map(|number| number.parse().ok()).collect();
+    let number = |which: usize| numbers.get(which).copied().unwrap_or(0.0);
+    let (hour, minute, second) = (number(0), number(1), number(2));
+    // The point that lies this far round the face (1 is once round, from the top) and this far out.
+    let point = |round: f32, out: f32, down: f32| {
+        let turn = round * std::f32::consts::TAU;
+        (middle.0 + radius * out * turn.sin(), middle.1 - radius * out * turn.cos() + down)
+    };
+    // First everything as a shadow a little lower, then itself.
+    for (down, shade) in [(thick.max(2.0), true), (0.0, false)] {
+        let (white, warm) = if shade { (&tools.shadow, &tools.shadow) } else { (&tools.white, &tools.accent) };
+        tools.pen.DrawEllipse(&D2D1_ELLIPSE { point: at(middle.0, middle.1 + down), radiusX: radius - thick / 2.0, radiusY: radius - thick / 2.0 }, white, thick, None);
+        for mark in 0..12 {
+            let long = mark % 3 == 0;
+            stroke(tools, point(mark as f32 / 12.0, if long { 0.72 } else { 0.8 }, down), point(mark as f32 / 12.0, 0.87, down), if long { thick * 1.4 } else { thick * 0.8 }, white);
+        }
+        stroke(tools, point(0.0, 0.0, down), point((hour % 12.0 + minute / 60.0) / 12.0, 0.5, down), radius * 0.075, white);
+        stroke(tools, point(0.0, 0.0, down), point((minute + second / 60.0) / 60.0, 0.74, down), radius * 0.05, white);
+        stroke(tools, point(second / 60.0 + 0.5, 0.16, down), point(second / 60.0, 0.82, down), (radius * 0.022).max(1.5), warm);
+        spot(tools, (middle.0, middle.1 + down), radius * 0.06, warm);
+    }
+    let under = D2D_RECT_F { left: 0.0, top: across + small * 0.2, right: width, bottom: across + small * 1.7 };
+    written(tools, line(&item.text, 3), &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_CENTER)?, under, small);
+    Ok(())
+}
+
+/// The hours, the minutes and what else a time says (such as "PM"), from a time as Windows writes
+/// it. Nothing when it has no two numbers.
+fn time_parts(time: &str) -> Option<(String, String, String)> {
+    let letters: Vec<char> = time.chars().collect();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut here = 0;
+    while here < letters.len() {
+        if letters[here].is_numeric() {
+            let start = here;
+            while here < letters.len() && letters[here].is_numeric() {
+                here += 1;
+            }
+            runs.push((start, here));
+        } else {
+            here += 1;
+        }
+    }
+    let (first, second) = (*runs.first()?, *runs.get(1)?);
+    let text = |from: usize, to: usize| letters[from..to].iter().collect::<String>();
+    let rest: String = letters[..first.0].iter().chain(&letters[second.1..]).filter(|letter| letter.is_alphanumeric() || **letter == '.').collect();
+    Some((text(first.0, first.1), text(second.0, second.1), rest))
+}
+
+/// One piece of text without a shadow, as solid as is asked.
+unsafe fn plain(tools: &Tools, text: &str, style: &IDWriteTextFormat, area: D2D_RECT_F, solid: f32) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    tools.white.SetOpacity(solid);
+    tools.pen.DrawText(&units, style, &area, &tools.white, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+    tools.white.SetOpacity(1.0);
+}
+
+/// The clock with cards: the hours and the minutes each on a dark card with a fold across its
+/// middle, and the date under them. When a number changes, the old one goes up and the new one comes.
+unsafe fn paint_cards(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let big = clock_text_size(screen);
+    let small = big * 0.27;
+    let width = item.inner.0 as f32;
+    // A time that is not two numbers is written as plain digits.
+    let Some((hours, minutes, mark)) = time_parts(line(&item.text, 0)) else { return paint_digits(tools, item, screen) };
+    let (card_wide, card_high, gap) = (big * 1.5, big * 1.3, big * 0.44);
+    let left = (width - 2.0 * card_wide - gap) / 2.0;
+    let style = lettering(tools, big, DWRITE_TEXT_ALIGNMENT_CENTER)?;
+    style.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    // What the cards showed before, while they change.
+    let rolling = item.was.as_ref().map(|(before, since)| (time_parts(line(before, 0)), (since.elapsed().as_secs_f32() / ROLL).min(1.0)));
+    let (before, part) = match rolling {
+        Some((Some(before), part)) if part < 1.0 => (Some(before), part),
+        _ => (None, 1.0),
+    };
+    let gone = part * part * (3.0 - 2.0 * part);
+    let way = big * 0.6;
+    for (number, (now, was)) in [(&hours, before.as_ref().map(|before| &before.0)), (&minutes, before.as_ref().map(|before| &before.1))].into_iter().enumerate() {
+        let from = left + number as f32 * (card_wide + gap);
+        let card = D2D_RECT_F { left: from, top: 0.5, right: from + card_wide, bottom: card_high };
+        let shape = D2D1_ROUNDED_RECT { rect: card, radiusX: big * 0.16, radiusY: big * 0.16 };
+        tools.pen.FillRoundedRectangle(&shape, &tools.cards);
+        match was.filter(|was| *was != now) {
+            Some(was) => {
+                tools.pen.PushAxisAlignedClip(&card, D2D1_ANTIALIAS_MODE_ALIASED);
+                plain(tools, was, &style, D2D_RECT_F { top: card.top - gone * way, bottom: card.bottom - gone * way, ..card }, 1.0 - gone);
+                plain(tools, now, &style, D2D_RECT_F { top: card.top + (1.0 - gone) * way, bottom: card.bottom + (1.0 - gone) * way, ..card }, gone);
+                tools.pen.PopAxisAlignedClip();
+            }
+            None => plain(tools, now, &style, card, 1.0),
+        }
+        // The fold across the middle, and a light edge.
+        tools.pen.DrawLine(at(card.left, card_high / 2.0), at(card.right, card_high / 2.0), &tools.shadow, (big * 0.022).max(1.0), None);
+        tools.pen.DrawRoundedRectangle(&shape, &tools.edge, 1.0, None);
+    }
+    // The two dots between the cards.
+    for down in [0.36, 0.64] {
+        spot(tools, (width / 2.0, card_high * down), big * 0.055, &tools.white);
+    }
+    if !mark.is_empty() {
+        // "AM" or "PM", small in the corner of the hours' card.
+        let tiny = small * 0.8;
+        let corner = D2D_RECT_F { left: left + big * 0.13, top: card_high - tiny * 1.55, right: left + card_wide, bottom: card_high };
+        plain(tools, &mark, &lettering(tools, tiny, DWRITE_TEXT_ALIGNMENT_LEADING)?, corner, 0.85);
+    }
+    let under = D2D_RECT_F { left: 0.0, top: card_high + small * 0.45, right: width, bottom: card_high + small * 2.0 };
+    written(tools, line(&item.text, 1), &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_CENTER)?, under, small);
+    Ok(())
+}
+
+/// The clock that says the day: the day of the week in large letters, and under it the month, the
+/// day and the time.
+unsafe fn paint_day(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let digits = clock_text_size(screen);
+    let (big, small) = (digits * 0.8, digits * 0.36);
+    let width = item.inner.0 as f32;
+    let top = D2D_RECT_F { left: 0.0, top: 0.0, right: width, bottom: big * 1.3 };
+    written(tools, &line(&item.text, 2).to_uppercase(), &lettering(tools, big, DWRITE_TEXT_ALIGNMENT_CENTER)?, top, big);
+    let under = D2D_RECT_F { left: 0.0, top: big * 1.22, right: width, bottom: big * 1.22 + small * 1.6 };
+    written(tools, &format!("{}  \u{b7}  {}", line(&item.text, 3), line(&item.text, 0)), &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_CENTER)?, under, small);
+    Ok(())
+}
+
+/// The clock with digits: the time in large digits and the date under it. When the time has just
+/// changed, the digits that differ roll: the old one goes up and fades, the new one comes up from below.
+unsafe fn paint_digits(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
     let pen = &tools.pen;
     let big = clock_text_size(screen);
     let small = big * 0.27;
     let width = item.inner.0 as f32;
     let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
-    let (time, date) = item.text.split_once('\n').unwrap_or((&item.text, ""));
+    let (time, date) = (line(&item.text, 0), line(&item.text, 1));
     let (time, date) = (units(time), units(date));
     let (time_style, date_style) = (style(tools, big, true)?, style(tools, small, true)?);
     // One piece of text with its soft shadow, so that it can be read on a light wallpaper too. `lift`
@@ -974,8 +1281,69 @@ unsafe fn written(tools: &Tools, text: &str, style: &IDWriteTextFormat, area: D2
     }
 }
 
-/// The meter: two lines, each a name, a number in hundredths, and under them a bar that is filled that far.
+/// The meter, in the design that was chosen for it.
 unsafe fn paint_meter(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    match item.design {
+        1 => paint_rings(tools, item, screen),
+        2 => paint_graph(tools, item, screen),
+        _ => paint_lines(tools, item, screen),
+    }
+}
+
+/// The meter with rings: one ring for the processor and one for the memory, each filled as far
+/// round as it is busy or full, with the number inside and the name under it.
+unsafe fn paint_rings(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
+    let size = screen.height as f32 * 0.02;
+    let across = height - size * 1.7;
+    let thick = across * 0.09;
+    let radius = across / 2.0 - thick / 2.0 - 1.0;
+    let number = lettering(tools, across * 0.25, DWRITE_TEXT_ALIGNMENT_CENTER)?;
+    number.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    let names = lettering(tools, size, DWRITE_TEXT_ALIGNMENT_CENTER)?;
+    for (which, (name, part)) in [("Processor", item.load[0]), ("Memory", item.load[1])].into_iter().enumerate() {
+        let middle = (width * (0.25 + 0.5 * which as f32), across / 2.0);
+        ring(tools, middle, radius, 1.0, thick, &tools.edge)?;
+        ring(tools, middle, radius, part, thick, &tools.white)?;
+        let inside = D2D_RECT_F { left: middle.0 - radius, top: middle.1 - radius, right: middle.0 + radius, bottom: middle.1 + radius };
+        written(tools, &format!("{:.0}%", part * 100.0), &number, inside, across * 0.25);
+        let under = D2D_RECT_F { left: middle.0 - width * 0.25, top: across + size * 0.15, right: middle.0 + width * 0.25, bottom: across + size * 1.65 };
+        written(tools, name, &names, under, size);
+    }
+    Ok(())
+}
+
+/// The meter with a graph: how busy the processor was over the last minute as a line, the newest
+/// at the right, with the numbers for the processor above it and for the memory under it.
+unsafe fn paint_graph(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
+    let size = screen.height as f32 * 0.02;
+    let (names, numbers) = (lettering(tools, size, DWRITE_TEXT_ALIGNMENT_LEADING)?, lettering(tools, size, DWRITE_TEXT_ALIGNMENT_TRAILING)?);
+    for (name, part, top) in [("Processor", item.load[0], 0.0), ("Memory", item.load[1], height - size * 1.5)] {
+        let words = D2D_RECT_F { left: 0.0, top, right: width, bottom: top + size * 1.5 };
+        written(tools, name, &names, words, size);
+        written(tools, &format!("{:.0}%", part * 100.0), &numbers, words, size);
+    }
+    let (top, floor) = (size * 1.8, height - size * 1.85);
+    tools.pen.DrawLine(at(0.0, floor), at(width, floor), &tools.edge, 1.0, None);
+    let count = item.history.len();
+    if count >= 2 {
+        let step = width / 59.0;
+        let points: Vec<(f32, f32)> = item.history.iter().enumerate().map(|(number, busy)| (width - (count - 1 - number) as f32 * step, floor - busy.clamp(0.0, 1.0) * (floor - top))).collect();
+        // What is under the line is lightly filled.
+        let mut under = vec![(points[0].0, floor)];
+        under.extend(&points);
+        under.push((width, floor));
+        filled(tools, &under, &tools.edge)?;
+        for pair in points.windows(2) {
+            stroke(tools, pair[0], pair[1], (size * 0.1).max(1.5), &tools.white);
+        }
+    }
+    Ok(())
+}
+
+/// The meter with bars: two lines, each a name, a number in hundredths, and under them a bar that is filled that far.
+unsafe fn paint_lines(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
     let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
     let size = screen.height as f32 * 0.022;
     let (names, numbers) = (lettering(tools, size, DWRITE_TEXT_ALIGNMENT_LEADING)?, lettering(tools, size, DWRITE_TEXT_ALIGNMENT_TRAILING)?);
@@ -993,14 +1361,133 @@ unsafe fn paint_meter(tools: &Tools, item: &Item, screen: &Screen) -> windows::c
     Ok(())
 }
 
-/// The weather: how warm it is in large digits, the weather in words beside that, and under both the
-/// place with today's highest and lowest.
+/// How warm it is, as it is written. "-0" is no number anybody says.
+fn degrees(warm: f32) -> String {
+    format!("{:.0}°", if warm.round() == 0.0 { 0.0 } else { warm })
+}
+
+/// The weather, in the design that was chosen for it.
 unsafe fn paint_weather(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    match item.design {
+        1 => paint_sky(tools, item, screen),
+        2 => paint_one_line(tools, item, screen),
+        _ => paint_words(tools, item, screen),
+    }
+}
+
+/// The weather with a picture: the sky drawn, how warm it is beside it, and under them the weather
+/// in words with today's highest and lowest, and the place.
+unsafe fn paint_sky(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
     let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
     let big = screen.height as f32 * 0.05;
     let small = big * 0.42;
-    // "-0" is no number anybody says.
-    let degrees = |warm: f32| format!("{:.0}°", if warm.round() == 0.0 { 0.0 } else { warm });
+    let Some(report) = &item.report else {
+        let middle = D2D_RECT_F { left: 0.0, top: (height - small * 1.5) / 2.0, right: width, bottom: (height + small * 1.5) / 2.0 };
+        written(tools, "No weather yet", &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_CENTER)?, middle, small);
+        return Ok(());
+    };
+    let side = big * 1.5;
+    sky(tools, report.sky, report.day, (side / 2.0, side / 2.0), side / 2.0)?;
+    let beside = D2D_RECT_F { left: side + big * 0.3, top: big * 0.08, right: width, bottom: big * 1.4 };
+    written(tools, &degrees(report.temperature), &lettering(tools, big, DWRITE_TEXT_ALIGNMENT_LEADING)?, beside, big);
+    let first = D2D_RECT_F { left: 0.0, top: side + small * 0.1, right: width, bottom: side + small * 1.6 };
+    written(tools, report.words, &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_LEADING)?, D2D_RECT_F { right: width * 0.68, ..first }, small);
+    written(tools, &format!("{} / {}", degrees(report.high), degrees(report.low)), &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_TRAILING)?, first, small);
+    let second = D2D_RECT_F { top: side + small * 1.6, bottom: side + small * 3.1, ..first };
+    written(tools, &report.place, &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_LEADING)?, second, small);
+    Ok(())
+}
+
+/// A small picture of the sky, around `middle` and reaching `half` each way: the sun or the moon,
+/// clouds, fog, rain, snow, or a thunderstorm.
+unsafe fn sky(tools: &Tools, sky: weather::Sky, day: bool, middle: (f32, f32), half: f32) -> windows::core::Result<()> {
+    let (x, y, u) = (middle.0, middle.1, half);
+    let sun = |cx: f32, cy: f32, r: f32| {
+        spot(tools, (cx, cy), r * 0.5, &tools.sun);
+        for ray in 0..8 {
+            let turn = ray as f32 * std::f32::consts::TAU / 8.0;
+            stroke(tools, (cx + turn.sin() * r * 0.7, cy - turn.cos() * r * 0.7), (cx + turn.sin() * r * 0.95, cy - turn.cos() * r * 0.95), r * 0.12, &tools.sun);
+        }
+    };
+    // A round moon with a round bite out of it.
+    let moon = |cx: f32, cy: f32, r: f32| -> windows::core::Result<()> {
+        let whole = tools.shapes.CreateEllipseGeometry(&D2D1_ELLIPSE { point: at(cx, cy), radiusX: r, radiusY: r })?;
+        let bite = tools.shapes.CreateEllipseGeometry(&D2D1_ELLIPSE { point: at(cx + r * 0.45, cy - r * 0.3), radiusX: r * 0.85, radiusY: r * 0.85 })?;
+        let path = tools.shapes.CreatePathGeometry()?;
+        let sink = path.Open()?;
+        whole.CombineWithGeometry(&bite, D2D1_COMBINE_MODE_EXCLUDE, None, 0.25, &sink)?;
+        sink.Close()?;
+        tools.pen.FillGeometry(&path, &tools.white, None);
+        Ok(())
+    };
+    let cloud = |cx: f32, cy: f32, s: f32, brush: &ID2D1SolidColorBrush| {
+        spot(tools, (cx - 0.34 * s, cy + 0.1 * s), 0.3 * s, brush);
+        spot(tools, (cx + 0.04 * s, cy - 0.12 * s), 0.4 * s, brush);
+        spot(tools, (cx + 0.42 * s, cy + 0.12 * s), 0.28 * s, brush);
+        tools.pen.FillRectangle(&D2D_RECT_F { left: cx - 0.34 * s, top: cy + 0.1 * s, right: cx + 0.42 * s, bottom: cy + 0.4 * s }, brush);
+    };
+    match sky {
+        weather::Sky::Clear if day => sun(x, y, u * 0.95),
+        weather::Sky::Clear => moon(x, y, u * 0.62)?,
+        weather::Sky::Partly => {
+            if day {
+                sun(x - 0.3 * u, y - 0.28 * u, u * 0.58);
+            } else {
+                moon(x - 0.32 * u, y - 0.3 * u, u * 0.38)?;
+            }
+            cloud(x + 0.08 * u, y + 0.2 * u, 0.9 * u, &tools.white);
+        }
+        weather::Sky::Cloudy => {
+            cloud(x + 0.28 * u, y - 0.3 * u, 0.62 * u, &tools.grey);
+            cloud(x - 0.06 * u, y + 0.12 * u, 0.98 * u, &tools.white);
+        }
+        weather::Sky::Fog => {
+            for (down, from, to) in [(-0.45, -0.5, 0.7), (-0.15, -0.8, 0.45), (0.15, -0.55, 0.8), (0.45, -0.75, 0.3)] {
+                stroke(tools, (x + from * u, y + down * u), (x + to * u, y + down * u), 0.14 * u, &tools.white);
+            }
+        }
+        weather::Sky::Rain => {
+            cloud(x, y - 0.22 * u, 0.95 * u, &tools.white);
+            for across in [-0.36, 0.02, 0.4] {
+                stroke(tools, (x + across * u, y + 0.42 * u), (x + (across - 0.13) * u, y + 0.8 * u), 0.1 * u, &tools.wet);
+            }
+        }
+        weather::Sky::Snow => {
+            cloud(x, y - 0.22 * u, 0.95 * u, &tools.white);
+            for (across, down) in [(-0.38, 0.48), (0.0, 0.48), (0.38, 0.48), (-0.19, 0.8), (0.19, 0.8)] {
+                spot(tools, (x + across * u, y + down * u), 0.075 * u, &tools.white);
+            }
+        }
+        weather::Sky::Storm => {
+            cloud(x, y - 0.22 * u, 0.95 * u, &tools.white);
+            let bolt = [(0.1, 0.3), (-0.2, 0.68), (0.0, 0.68), (-0.1, 0.98), (0.28, 0.55), (0.08, 0.55), (0.22, 0.3)];
+            filled(tools, &bolt.map(|(across, down)| (x + across * u, y + down * u)), &tools.sun)?;
+        }
+    }
+    Ok(())
+}
+
+/// The weather in one line: how warm it is, the weather in words, and the place.
+unsafe fn paint_one_line(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
+    let size = screen.height as f32 * 0.024;
+    let text = match &item.report {
+        Some(report) => {
+            let rest: Vec<&str> = [report.words, report.place.as_str()].into_iter().filter(|part| !part.is_empty()).collect();
+            format!("{}   {}", degrees(report.temperature), rest.join("  \u{b7}  "))
+        }
+        None => "No weather yet".to_string(),
+    };
+    written(tools, &text, &lettering(tools, size, DWRITE_TEXT_ALIGNMENT_CENTER)?, D2D_RECT_F { left: 0.0, top: 0.0, right: width, bottom: height }, size);
+    Ok(())
+}
+
+/// The weather in words: how warm it is in large digits, the weather in words beside that, and
+/// under both the place with today's highest and lowest.
+unsafe fn paint_words(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
+    let big = screen.height as f32 * 0.05;
+    let small = big * 0.42;
     let Some(report) = &item.report else {
         let middle = D2D_RECT_F { left: 0.0, top: (height - small * 1.5) / 2.0, right: width, bottom: (height + small * 1.5) / 2.0 };
         written(tools, "No weather yet", &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_CENTER)?, middle, small);
@@ -1016,13 +1503,27 @@ unsafe fn paint_weather(tools: &Tools, item: &Item, screen: &Screen) -> windows:
     Ok(())
 }
 
-/// The time and, on a second line, the date, written the way this person has set Windows to write them.
-unsafe fn clock_text() -> String {
+/// What a clock shows, each on a line of its own: the time, the date, the day of the week, and the
+/// month with the day, all written the way this person has set Windows to write them; then the
+/// hour, the minute and the second as numbers, for the hands. Only the clock with hands shows the
+/// seconds, so only its text changes every second.
+unsafe fn clock_text(design: u8) -> String {
     let now = GetLocalTime();
-    let (mut time, mut date) = ([0u16; 80], [0u16; 120]);
-    let time_length = GetTimeFormatEx(None, TIME_NOSECONDS, Some(&now), None, Some(&mut time)).max(1) as usize - 1;
-    let date_length = GetDateFormatEx(None, DATE_LONGDATE, Some(&now), None, Some(&mut date), None).max(1) as usize - 1;
-    format!("{}\n{}", String::from_utf16_lossy(&time[..time_length]), String::from_utf16_lossy(&date[..date_length]))
+    let (mut time, mut date, mut day, mut month) = ([0u16; 80], [0u16; 120], [0u16; 80], [0u16; 80]);
+    let cut = |text: &[u16], length: i32| String::from_utf16_lossy(&text[..(length.max(1) as usize - 1).min(text.len())]);
+    let time_length = GetTimeFormatEx(None, TIME_NOSECONDS, Some(&now), None, Some(&mut time));
+    let date_length = GetDateFormatEx(None, DATE_LONGDATE, Some(&now), None, Some(&mut date), None);
+    let day_length = GetDateFormatEx(None, Default::default(), Some(&now), w!("dddd"), Some(&mut day), None);
+    let mut month_length = GetDateFormatEx(None, DATE_MONTHDAY, Some(&now), None, Some(&mut month), None);
+    if month_length <= 1 {
+        // Windows did not write it by itself: it is asked how this person writes a month with a day,
+        // and the date is written that way. Failing that too, as "January 1".
+        let mut way = [0u16; 80];
+        let known = windows::Win32::Globalization::GetLocaleInfoEx(None, windows::Win32::Globalization::LOCALE_SMONTHDAY, Some(&mut way)) > 1;
+        month_length = GetDateFormatEx(None, Default::default(), Some(&now), if known { PCWSTR(way.as_ptr()) } else { w!("MMMM d") }, Some(&mut month), None);
+    }
+    let second = if design == 1 { now.wSecond } else { 0 };
+    format!("{}\n{}\n{}\n{}\n{} {} {}", cut(&time, time_length), cut(&date, date_length), cut(&day, day_length), cut(&month, month_length), now.wHour, now.wMinute, second)
 }
 
 const CLASS: windows::core::PCWSTR = w!("MMWallpaper.Widgets");
@@ -1044,18 +1545,53 @@ mod tests {
     fn a_widget_stays_on_its_screen() {
         let screen = screen();
         for glass in [false, true] {
-            let (width, height) = size(Kind::Bars, &screen, glass);
-            assert_eq!(corner(Kind::Bars, Place { on: true, x: 0.5, y: 0.5 }, &screen, glass), (960 - width / 2, 540 - height / 2));
-            assert_eq!(corner(Kind::Bars, Place { on: true, x: -3.0, y: 9.0 }, &screen, glass), (0, 1080 - height));
-            let (width, _) = size(Kind::Clock, &screen, glass);
-            assert_eq!(corner(Kind::Clock, Place { on: true, x: 1.0, y: 0.0 }, &screen, glass), (1920 - width, 0));
+            let (width, height) = size(Kind::Bars, 0, &screen, glass);
+            assert_eq!(corner(Kind::Bars, 0, Place { on: true, x: 0.5, y: 0.5 }, &screen, glass), (960 - width / 2, 540 - height / 2));
+            assert_eq!(corner(Kind::Bars, 0, Place { on: true, x: -3.0, y: 9.0 }, &screen, glass), (0, 1080 - height));
+            // Every design of every kind stays on the screen, also on one that stands upright.
+            let upright = Screen { width: 1080, height: 1920, ..screen.clone() };
+            for kind in [Kind::Clock, Kind::Bars, Kind::Meter, Kind::Weather] {
+                for design in 0..designs(kind) {
+                    for screen in [&screen, &upright] {
+                        let (width, height) = size(kind, design, screen, glass);
+                        assert!(width > 0 && height > 0 && width <= screen.width && height <= screen.height, "{kind:?} {design}");
+                        assert_eq!(corner(kind, design, Place { on: true, x: 1.0, y: 0.0 }, screen, glass), (screen.width - width, 0));
+                    }
+                }
+            }
         }
+    }
+
+    #[test]
+    fn a_design_that_does_not_exist_is_the_first() {
+        let mut chosen = Chosen::default();
+        chosen.set_design(Kind::Clock, 3);
+        chosen.set_design(Kind::Meter, 9);
+        chosen.set_design(Kind::Bars, 2);
+        chosen.weather_design = 200;
+        assert_eq!(chosen.all().map(|(_, _, design)| design), [3, 0, 0, 0]);
+        // Settings from before there were designs are read as the first of each.
+        let old: Chosen = serde_json::from_str(r#"{"clock":{"on":true,"x":0.5,"y":0.2},"glass":false}"#).unwrap();
+        assert!(old.clock.on && !old.glass && old.all().iter().all(|(_, _, design)| *design == 0));
+    }
+
+    #[test]
+    fn a_time_is_taken_apart_for_the_cards() {
+        let parts = |time: &str| time_parts(time).map(|(hours, minutes, mark)| format!("{hours}|{minutes}|{mark}"));
+        assert_eq!(parts("12:59 PM").as_deref(), Some("12|59|PM"));
+        assert_eq!(parts("9:05").as_deref(), Some("9|05|"));
+        assert_eq!(parts("21.40").as_deref(), Some("21|40|"));
+        assert_eq!(parts("\u{200f}١٢:٥٩ م").as_deref(), Some("١٢|٥٩|م"));
+        assert_eq!(parts("a.m. 7:03").as_deref(), Some("7|03|a.m."));
+        assert_eq!(parts("noon"), None);
+        assert_eq!(line("a\nb\nc", 1), "b");
+        assert_eq!(line("a\nb", 4), "");
     }
 
     #[test]
     fn a_plate_of_glass_is_larger_than_what_lies_on_it() {
         let screen = screen();
-        let (bare, plated) = (size(Kind::Clock, &screen, false), size(Kind::Clock, &screen, true));
+        let (bare, plated) = (size(Kind::Clock, 0, &screen, false), size(Kind::Clock, 0, &screen, true));
         assert_eq!((plated.0 - bare.0, plated.1 - bare.1), (2 * room(&screen, true), 2 * room(&screen, true)));
         assert_eq!(room(&screen, false), 0);
     }
@@ -1103,8 +1639,8 @@ mod tests {
                     (Kind::Weather, (0.5, 0.12), frame != 2),
                 ];
                 for (kind, place, plate) in places {
-                    let mut item = make_item(&tools, kind, &screen, plate).unwrap();
-                    item.corner = corner(kind, Place { on: true, x: place.0, y: place.1 }, &screen, plate);
+                    let mut item = make_item(&tools, kind, 0, &screen, plate).unwrap();
+                    item.corner = corner(kind, 0, Place { on: true, x: place.0, y: place.1 }, &screen, plate);
                     item.text = "12:59 PM\nFriday, January 1, 2027".into();
                     // The second picture catches the clock while 12:58 rolls to 12:59, the third a whole line that rolls.
                     item.was = match frame {
@@ -1115,7 +1651,7 @@ mod tests {
                     item.load = [0.37, 0.64];
                     // The weather widget at the top has nothing to show yet in the first picture.
                     if place.1 > 0.2 || frame > 0 {
-                        item.report = Some(weather::Report { place: "London".into(), temperature: -0.4, high: 4.6, low: -2.3, words: "Partly cloudy", fahrenheit: false });
+                        item.report = Some(weather::Report { place: "London".into(), temperature: -0.4, high: 4.6, low: -2.3, words: "Partly cloudy", sky: weather::Sky::Partly, day: true, fahrenheit: false });
                     }
                     for (at, height) in item.heights.iter_mut().enumerate() {
                         *height = 0.15 + 0.8 * ((at as f32 * 0.37).sin() * 0.5 + 0.5);
@@ -1191,5 +1727,91 @@ mod tests {
             }
         }
         assert_eq!(frames.len(), 3);
+    }
+
+    /// Not a check: draws every design of the clock, the meter and the weather over a picture, to be
+    /// looked at. The first picture has them on plates, the second without, and the third shows the
+    /// other skies and a card of the clock while it changes. Needs `MMW_SHOTS` (a folder) and
+    /// `MMW_PICTURE`. Run it with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn draws_designs_to_look_at() {
+        let shots = std::path::PathBuf::from(std::env::var_os("MMW_SHOTS").expect("MMW_SHOTS"));
+        let picture = std::path::PathBuf::from(std::env::var_os("MMW_PICTURE").expect("MMW_PICTURE"));
+        let screen = Screen { id: String::new(), number: 1, main: true, left: 0, top: 0, width: 1920, height: 1080 };
+        let report = |sky, day, words| weather::Report { place: "London".into(), temperature: -0.4, high: 4.6, low: -2.3, words, sky, day, fahrenheit: false };
+        // SAFETY: everything made here is dropped in here.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let tools = Tools::new().unwrap();
+            let canvas = |options| D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: options,
+                ..Default::default()
+            };
+            let whole = D2D_SIZE_U { width: 1920, height: 1080 };
+            let (pixels, wide, high) = crate::scene::read(&picture, (1920, 1080)).unwrap();
+            let wallpaper = tools.pen.CreateBitmap(D2D_SIZE_U { width: wide, height: high }, Some(pixels.as_ptr() as *const c_void), wide * 4, &canvas(D2D1_BITMAP_OPTIONS_NONE)).unwrap();
+            let target = tools.pen.CreateBitmap(whole, None, 0, &canvas(D2D1_BITMAP_OPTIONS_TARGET)).unwrap();
+            let read = tools.pen.CreateBitmap(whole, None, 0, &canvas(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW)).unwrap();
+            use weather::Sky::*;
+            for number in 0..3 {
+                // Which widgets, and where the middle of each is.
+                let mut places: Vec<(Kind, u8, (f32, f32), Option<weather::Report>)> = Vec::new();
+                if number < 2 {
+                    for design in 0..4 {
+                        places.push((Kind::Clock, design, (0.14 + 0.24 * design as f32, 0.18), None));
+                    }
+                    for design in 0..3 {
+                        places.push((Kind::Meter, design, (0.18 + 0.3 * design as f32, 0.5), None));
+                        places.push((Kind::Weather, design, (0.18 + 0.3 * design as f32, 0.8), Some(report(Partly, true, "Partly cloudy"))));
+                    }
+                } else {
+                    let skies = [(Clear, true, "Sunny"), (Clear, false, "Clear"), (Partly, false, "Partly cloudy"), (Cloudy, true, "Cloudy"), (Fog, true, "Fog"), (Rain, true, "Heavy rain"), (Snow, true, "Snow"), (Storm, true, "Thunderstorm with hail")];
+                    for (at, (sky, day, words)) in skies.into_iter().enumerate() {
+                        places.push((Kind::Weather, 1, (0.14 + 0.24 * (at % 4) as f32, 0.2 + 0.26 * (at / 4) as f32), Some(report(sky, day, words))));
+                    }
+                    places.push((Kind::Clock, 2, (0.2, 0.8), None));
+                    places.push((Kind::Weather, 1, (0.5, 0.8), None));
+                    places.push((Kind::Weather, 2, (0.8, 0.72), None));
+                    places.push((Kind::Meter, 2, (0.8, 0.88), None));
+                }
+                let plate = number != 1;
+                let mut items = Vec::new();
+                for (kind, design, place, report) in places {
+                    let mut item = make_item(&tools, kind, design, &screen, plate).unwrap();
+                    item.corner = corner(kind, design, Place { on: true, x: place.0, y: place.1 }, &screen, plate);
+                    item.text = "9:59 PM\nWednesday, September 30, 2027\nWednesday\nSeptember 30\n21 59 38".into();
+                    if number == 2 {
+                        // The cards while 9:58 becomes 9:59.
+                        item.was = Some(("9:58 PM\nWednesday, September 30, 2027".into(), Instant::now() - Duration::from_secs_f32(ROLL * 0.45)));
+                    }
+                    item.load = [0.37, 0.64];
+                    item.history = if number == 2 { vec![0.2, 0.9] } else { (0..60).map(|at| 0.35 + 0.3 * (at as f32 * 0.31).sin() + 0.2 * (at as f32 * 0.07).cos()).collect() };
+                    item.report = report;
+                    items.push(item);
+                }
+                tools.pen.SetTarget(&target);
+                tools.pen.BeginDraw();
+                tools.pen.DrawBitmap(&wallpaper, Some(&D2D_RECT_F { left: 0.0, top: 0.0, right: 1920.0, bottom: 1080.0 }), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+                for item in &items {
+                    paint(&tools, None, item, &screen, (item.corner.0 as f32, item.corner.1 as f32)).unwrap();
+                }
+                tools.pen.EndDraw(None, None).unwrap();
+                tools.pen.SetTarget(None);
+                read.CopyFromBitmap(None, &target, None).unwrap();
+                let bits = read.Map(D2D1_MAP_OPTIONS_READ).unwrap();
+                let mut rows = vec![0u8; 1920 * 1080 * 4];
+                for (row, into) in rows.chunks_exact_mut(1920 * 4).enumerate() {
+                    into.copy_from_slice(std::slice::from_raw_parts(bits.bits.add(row * bits.pitch as usize), 1920 * 4));
+                }
+                read.Unmap().unwrap();
+                crate::export::png(&shots.join(format!("designs-{number}.png")), &rows, (1920, 1080)).unwrap();
+            }
+            // The clock's text as it is on this PC now, for each design.
+            println!("{:?}", clock_text(1));
+        }
     }
 }
