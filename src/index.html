@@ -43,7 +43,6 @@
             </details>
             <details open>
               <summary>Follows</summary>
-              <label class="pick slide"><span class="muted">Music</span><input type="range" data-look="music" min="0" max="100" step="1"></label>
               <label class="pick slide"><span class="muted">Mouse</span><input type="range" data-look="mouse" min="0" max="100" step="1"></label>
             </details>
             <details id="colorsBox">
@@ -160,7 +159,6 @@
               <option value="circle">goes in a circle</option>
               <option value="breathe">grows and shrinks</option>
               <option value="mouse">follows the mouse</option>
-              <option value="beat">jumps with the music</option>
               <option value="own">by rules of your own</option>
             </select></label>
             <div id="edRules" hidden>
@@ -168,7 +166,7 @@
               <label class="pick"><span class="muted">Down</span><input type="text" data-rule="move_y" dir="ltr" spellcheck="false" autocomplete="off" aria-label="Rule for how far it goes down"></label>
               <label class="pick"><span class="muted">Grows</span><input type="text" data-rule="grow" dir="ltr" spellcheck="false" autocomplete="off" aria-label="Rule for how much it grows"></label>
               <p id="edRuleWrong" class="error small" hidden>One of these rules can't be read, so it does nothing.</p>
-              <p class="muted small">A rule is a small formula. <code>t</code> is the time in seconds. 1 is the scene's whole width or height. You can also use <code>mouse_x</code>, <code>mouse_y</code>, <code>beat</code>, <code>sin</code>, <code>cos</code>, <code>abs</code>, <code>min</code> and <code>max</code>.</p>
+              <p class="muted small">A rule is a small formula. <code>t</code> is the time in seconds. 1 is the scene's whole width or height. You can also use <code>mouse_x</code>, <code>mouse_y</code>, <code>sin</code>, <code>cos</code>, <code>abs</code>, <code>min</code> and <code>max</code>.</p>
             </div>
           </div>          <div id="edWholeBox" hidden>
             <h3>Whole scene</h3>
@@ -176,9 +174,7 @@
             <label class="pick slide"><span class="muted">Rain</span><input type="range" data-whole="rain" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Snow</span><input type="range" data-whole="snow" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">3D</span><input type="range" data-whole="depth" min="0" max="100" step="1"></label>
-            <label class="pick slide"><span class="muted">Music</span><input type="range" data-whole="music" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Mouse</span><input type="range" data-whole="mouse" min="0" max="100" step="1"></label>
-            <p class="muted small">Music shows on the desktop, not in this preview.</p>
           </div>
         </div>
         <div id="edView">

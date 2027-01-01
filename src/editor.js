@@ -7,8 +7,8 @@
 
 const edCanvas = $('edCanvas')
 // What lies over the whole scene, and a look with nothing in it.
-const ED_WHOLE = ['light', 'rain', 'snow', 'depth', 'music', 'mouse']
-const ED_PLAIN = { waves: 0, light: 0, rain: 0, snow: 0, depth: 0, music: 0, mouse: 0, brightness: 0, contrast: 0, color: 0, hue: 0 }
+const ED_WHOLE = ['light', 'rain', 'snow', 'depth', 'mouse']
+const ED_PLAIN = { waves: 0, light: 0, rain: 0, snow: 0, depth: 0, mouse: 0, brightness: 0, contrast: 0, color: 0, hue: 0 }
 const ED_FILES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', bmp: 'image/bmp', webp: 'image/webp' }
 
 const ed = {
@@ -378,7 +378,7 @@ function edRedo() {
 
 // Rules are small formulas that move a layer, such as "0.02 * sin(t)". They are read here as the app
 // reads them in `src-tauri/src/rule.rs`: numbers, + - * /, brackets, sin cos abs min max, and the names
-// t, mouse_x, mouse_y, beat and pi. Gives what works the rule out, or nothing when it is not written right.
+// t, mouse_x, mouse_y and pi. Gives what works the rule out, or nothing when it is not written right.
 const ED_CALLS = { sin: [Math.sin, 1], cos: [Math.cos, 1], abs: [Math.abs, 1], min: [Math.min, 2], max: [Math.max, 2] }
 const edRules = new Map()
 
@@ -434,7 +434,7 @@ function edReadRule(text) {
       return (v) => call(...numbers.map((number) => number(v)))
     }
     if (word === 'pi') return () => Math.PI
-    if (['t', 'mouse_x', 'mouse_y', 'beat'].includes(word)) return (v) => v[word]
+    if (['t', 'mouse_x', 'mouse_y'].includes(word)) return (v) => v[word]
     throw new Error()
   }
   const product = two(one, ['*', '/'])
@@ -509,7 +509,7 @@ function edDraw(seconds, still) {
   const painting = ed.tool !== 'move' && !still
   // The rules rest while a layer is moved or painted on, so that it is where its frame shows.
   ed.ruleMouse = ed.ruleMouse.map((now, at) => now + ((ed.pointer?.[at] ?? 0) - now) * 0.14)
-  const values = still || painting || ed.drag ? null : { t: seconds, mouse_x: ed.ruleMouse[0], mouse_y: ed.ruleMouse[1], beat: 0 }
+  const values = still || painting || ed.drag ? null : { t: seconds, mouse_x: ed.ruleMouse[0], mouse_y: ed.ruleMouse[1] }
   ed.doc.layers.forEach((layer, at) => {
     if (layer.hidden || layer.opacity <= 0) return
     const part = ed.parts[at]
@@ -914,8 +914,7 @@ const ED_MOVES = {
   float: ['', '0.02 * sin(t * 0.8)', ''],
   circle: ['0.03 * cos(t * 0.6)', '0.03 * sin(t * 0.6)', ''],
   breathe: ['', '', '0.04 * sin(t)'],
-  mouse: ['0.03 * mouse_x', '0.03 * mouse_y', ''],
-  beat: ['', '', '0.1 * beat']
+  mouse: ['0.03 * mouse_x', '0.03 * mouse_y', '']
 }
 const edMoveOf = (layer) => Object.keys(ED_MOVES).find((name) => ED_MOVES[name].every((rule, at) => rule === [layer.move_x, layer.move_y, layer.grow][at])) ?? 'own'
 

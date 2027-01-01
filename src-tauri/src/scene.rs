@@ -2,14 +2,13 @@
 //!
 //! A picture is read once and kept on the graphics card. A small program on that card draws it about
 //! thirty times a second with what was chosen: waves, light, rain, snow and other colors. It can lean
-//! in space, and follow the music and the mouse. Nothing is decoded while it runs, so it costs little.
+//! in space, and follow the mouse. Nothing is decoded while it runs, so it costs little.
 //! With none of the moving effects the picture is drawn once, and then costs nothing at all.
 
 use crate::{
     behind,
     made::{self, Layer},
     rule::{Rule, Values},
-    sound::Listener,
     wallpaper::{desktop_window, output_of, pieces, screens, Event, Fit, Notify, Piece, Screen},
 };
 use std::{
@@ -71,8 +70,7 @@ pub struct Look {
     pub snow: f32,
     /// 3D: the picture leans in space, slowly by itself, and towards the mouse when it follows the mouse.
     pub depth: f32,
-    /// How much it follows the music that the PC plays, and the mouse. From 0 (not at all) to 1.
-    pub music: f32,
+    /// How much it follows the mouse. From 0 (not at all) to 1.
     pub mouse: f32,
     /// From -1 to 1. At 0 the picture is as it is.
     pub brightness: f32,
@@ -89,9 +87,9 @@ impl Look {
         self.waves > 0.0 || self.light > 0.0 || self.rain > 0.0 || self.snow > 0.0 || self.depth > 0.0
     }
 
-    /// Whether it follows the music or the mouse. With only that, it is drawn when one of them changes.
+    /// Whether it follows the mouse. With only that, it is drawn when the mouse has moved.
     pub fn follows(&self) -> bool {
-        self.music > 0.0 || self.mouse > 0.0
+        self.mouse > 0.0
     }
 
     /// The same look with every number inside its limits.
@@ -103,7 +101,6 @@ impl Look {
             rain: within(self.rain, 0.0, 1.0),
             snow: within(self.snow, 0.0, 1.0),
             depth: within(self.depth, 0.0, 1.0),
-            music: within(self.music, 0.0, 1.0),
             mouse: within(self.mouse, 0.0, 1.0),
             brightness: within(self.brightness, -1.0, 1.0),
             contrast: within(self.contrast, -1.0, 1.0),
@@ -346,8 +343,8 @@ struct Stage {
     size: (u32, u32),
     /// Something in it moves all the time by itself: a rule, or a layer that the graphics card draws.
     alive: bool,
-    /// Whether a rule asks where the mouse is, or for the music's beat.
-    wants: (bool, bool),
+    /// Whether a rule asks where the mouse is.
+    wants: bool,
 }
 
 struct Drawer {
@@ -389,12 +386,8 @@ struct Drawer {
     /// The effects' own time, in seconds. It stands still while the picture is held still.
     seconds: f32,
     /// What the picture follows, as it is drawn now: where the mouse is in the place, from -1 to 1 each
-    /// way, then the beat and the loudness of the music, from 0 to 1. They glide, and never jump.
-    feel: [f32; 4],
-    /// Hears what the PC plays, while a picture follows the music.
-    listener: Option<Listener>,
-    /// Since when listening does not work. It is tried again now and then.
-    deaf_since: Option<Instant>,
+    /// way. It glides, and never jumps.
+    feel: [f32; 2],
     drawn: Instant,
     /// When it was last made sure that the screens are still where they were.
     checked: Instant,
@@ -470,9 +463,7 @@ impl Drawer {
             failed: false,
             changed: false,
             seconds: 0.0,
-            feel: [0.0; 4],
-            listener: None,
-            deaf_since: None,
+            feel: [0.0; 2],
             drawn: Instant::now(),
             checked: Instant::now(),
         })
@@ -535,10 +526,6 @@ impl Drawer {
                     PAUSE if mine => {
                         self.paused = message.wParam.0 != 0;
                         self.drawn = Instant::now();
-                        if self.paused {
-                            // Nothing listens while nothing moves.
-                            self.listener = None;
-                        }
                     }
                     _ => {
                         DispatchMessageW(&message);
@@ -571,7 +558,7 @@ impl Drawer {
                 }
                 self.draw(tell);
             } else {
-                // Only the music and the mouse move it: a look thirty times a second, and a drawing when one of them changed.
+                // Only the mouse moves it: a look thirty times a second, and a drawing when it has moved.
                 MsgWaitForMultipleObjects(None, false, FRAME.as_millis() as u32, QS_ALLINPUT);
                 if self.feel_now() {
                     self.draw(tell);
@@ -592,13 +579,12 @@ impl Drawer {
         })
     }
 
-    /// Looks where the mouse is and how loud the music is, and lets what the picture feels glide towards
-    /// that. Says whether it changed enough to be seen.
+    /// Looks where the mouse is, and lets what the picture feels glide towards that. Says whether it
+    /// changed enough to be seen.
     unsafe fn feel_now(&mut self) -> bool {
         let look = self.look();
-        let (mouse, beat) = self.stage.as_ref().map_or((false, false), |stage| stage.wants);
-        let mut aim = [0.0f32; 4];
-        if look.mouse > 0.0 || mouse {
+        let mut aim = [0.0f32; 2];
+        if look.mouse > 0.0 || self.stage.as_ref().is_some_and(|stage| stage.wants) {
             let mut at = POINT::default();
             if GetCursorPos(&mut at).is_ok() {
                 let (left, top, wide, high) = self.place();
@@ -606,33 +592,10 @@ impl Drawer {
                 aim[1] = ((at.y - top) as f32 / high as f32 * 2.0 - 1.0).clamp(-1.0, 1.0);
             }
         }
-        if look.music > 0.0 || beat {
-            if self.listener.is_none() && self.deaf_since.is_none_or(|since| since.elapsed() > Duration::from_secs(3)) {
-                self.listener = Listener::open().ok();
-                self.deaf_since = self.listener.is_none().then(Instant::now);
-            }
-            match self.listener.as_mut().map(|listener| listener.look()) {
-                Some(Ok(bars)) => {
-                    // The beat is in the low tones, which are the first bars.
-                    aim[2] = bars[..8].iter().sum::<f32>() / 8.0;
-                    aim[3] = bars.iter().sum::<f32>() / bars.len() as f32;
-                }
-                // The device is gone, or another one is the usual one now.
-                Some(Err(_)) => self.listener = None,
-                None => {}
-            }
-        } else {
-            self.listener = None;
-        }
         let mut changed = false;
-        for (at, (now, aim)) in self.feel.iter_mut().zip(aim).enumerate() {
-            // The mouse glides. A beat comes at once and fades slowly.
-            let pull = match at {
-                0 | 1 => 0.14,
-                2 if aim > *now => 0.6,
-                _ => 0.16,
-            };
-            let mut next = *now + (aim - *now) * pull;
+        for (now, aim) in self.feel.iter_mut().zip(aim) {
+            // The mouse glides.
+            let mut next = *now + (aim - *now) * 0.14;
             if (aim - next).abs() < 0.001 {
                 next = aim;
             }
@@ -675,9 +638,9 @@ impl Drawer {
         self.look().flows() || self.stage.as_ref().is_some_and(|stage| stage.alive || stage.layers.iter().any(|drawn| drawn.layer.waves > 0.0))
     }
 
-    /// Whether it follows the music or the mouse: by what lies over all of it, or by a rule.
+    /// Whether it follows the mouse: by what lies over all of it, or by a rule.
     fn follows(&self) -> bool {
-        self.look().follows() || self.stage.as_ref().is_some_and(|stage| stage.wants.0 || stage.wants.1)
+        self.look().follows() || self.stage.as_ref().is_some_and(|stage| stage.wants)
     }
 
     /// Reads the picture or the scene and puts it on the graphics card. Until then the old one stays.
@@ -747,7 +710,7 @@ impl Drawer {
         let look = Look { waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, ..scene.look.tidy() };
         let asked = |what: fn(&Rule) -> bool| layers.iter().any(|drawn| drawn.rules.iter().flatten().any(what));
         let alive = asked(|_| true) || layers.iter().any(|drawn| drawn.kind > 0.0);
-        let wants = (asked(|rule| rule.mouse), asked(|rule| rule.beat));
+        let wants = asked(|rule| rule.mouse);
         self.stage = Some(Stage { look, layers, sheet: sheet.ok_or_else(none)?, size, alive, wants });
         self.lay_out();
         Ok(())
@@ -825,7 +788,7 @@ impl Drawer {
             context.PSSetShader(&self.layerer, None);
             let (sheet_wide, sheet_high) = (stage.size.0 as f32, stage.size.1 as f32);
             // What the rules are worked out with.
-            let values = Values { t: self.seconds, mouse_x: self.feel[0], mouse_y: self.feel[1], beat: self.feel[2] };
+            let values = Values { t: self.seconds, mouse_x: self.feel[0], mouse_y: self.feel[1] };
             let by = |rule: &Option<Rule>| rule.as_ref().map_or(0.0, |rule| rule.at(&values));
             for drawn in &stage.layers {
                 let layer = &drawn.layer;
@@ -873,8 +836,8 @@ impl Drawer {
                     effects: [look.waves, look.light, look.rain, look.snow],
                     colors: [look.brightness, look.contrast, look.color, look.hue],
                     clock: [self.seconds, wide as f32 / high, 0.0, 0.0],
-                    more: [look.depth, look.music, look.mouse, 0.0],
-                    feel: self.feel,
+                    more: [look.depth, 0.0, look.mouse, 0.0],
+                    feel: [self.feel[0], self.feel[1], 0.0, 0.0],
                 };
                 context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
                 context.Draw(3, 0);
@@ -935,7 +898,7 @@ impl Drawer {
 
 /// Draws a picture or a scene without any window: `frames` drawings of this size, `rate` of them for
 /// each second of its time. Each one is handed to `each` as rows of blue, green, red and alpha, and
-/// `each` says whether to go on. The music and the mouse are taken to be still.
+/// `each` says whether to go on. The mouse is taken to be still.
 pub fn render(file: &Path, how: How, size: (u32, u32), frames: u32, rate: f32, mut each: impl FnMut(u32, &[u8]) -> bool) -> Result<(), ()> {
     // SAFETY: everything made here is used and dropped on this thread, before it gives up its use of COM.
     unsafe {
@@ -1076,8 +1039,8 @@ cbuffer Numbers : register(b0) {
     float4 effects;  // waves, light, rain, snow, each from 0 to 1
     float4 colors;   // brightness, contrast, color (each from -1 to 1), turn of the colors in degrees
     float4 clock;    // seconds, and the width of the place in its heights
-    float4 more;     // 3D, music, mouse: how strong each is, from 0 to 1
-    float4 feel;     // where the mouse is, from -1 to 1 each way, then the beat and the loudness of the music, from 0 to 1
+    float4 more;     // 3D, nothing, mouse: how strong each is, from 0 to 1
+    float4 feel;     // where the mouse is, from -1 to 1 each way
 };
 
 struct Corner {
@@ -1272,10 +1235,8 @@ float4 paint(Corner corner) : SV_Target {
     // How much of the picture one height of the place shows, and the picture's point at the place's corner.
     float2 per = from.zw / place.zw;
     float2 start = from.xy - place.xy * per;
-    // What it follows, each as strong as was chosen.
+    // The mouse, as strongly as it was chosen to be followed.
     float2 mouse = feel.xy * more.z;
-    float beat = feel.z * more.y;
-    float loud = feel.w * more.y;
 
     // 3D: the picture is a sheet in space. It leans slowly by itself, and towards the mouse. The side
     // that comes nearer grows, the other one shrinks, and it is drawn a little larger so that no edge shows.
@@ -1290,23 +1251,23 @@ float4 paint(Corner corner) : SV_Target {
     float2 spot = start + seen * per;
 
     // Drawn a little larger, so that the edges never show what lies outside the picture when the waves
-    // and the mouse push it about. A beat brings it nearer for a moment.
+    // and the mouse push it about.
     float2 reach = effects.x * 0.011 * per;
-    float2 room = reach * (1.0 + 1.5 * more.y) + more.z * 0.02 * per;
-    spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * room) * (1.0 - 0.03 * beat);
+    float2 room = reach + more.z * 0.02 * per;
+    spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * room);
     // The picture goes a little the other way than the mouse, as when you look around.
     spot += mouse * 0.02 * per;
 
-    // Waves: every point takes its color from a little beside itself, and that little flows. Loud music makes them higher.
+    // Waves: every point takes its color from a little beside itself, and that little flows.
     [branch] if (effects.x > 0.0) {
         float2 flow = here * 4.5;
         float2 push = float2(cloud(flow + float2(0.0, seconds * 0.33)), cloud(flow * 1.3 + float2(31.7, -seconds * 0.27))) - 0.5;
         push += 0.3 * float2(sin(here.y * 19.0 + seconds * 1.3), cos(here.x * 15.0 + seconds * 1.05));
-        spot += push * reach * (1.0 + 1.5 * loud);
+        spot += push * reach;
     }
     float3 color = picture.Sample(smooth, spot).rgb;
 
-    // The colors. A beat makes the picture brighter for a moment.
+    // The colors.
     [branch] if (colors.w != 0.0) {
         float turn = radians(colors.w);
         float3 axis = float3(0.57735, 0.57735, 0.57735);
@@ -1315,10 +1276,10 @@ float4 paint(Corner corner) : SV_Target {
     float grey = dot(color, float3(0.299, 0.587, 0.114));
     color = lerp(float3(grey, grey, grey), color, 1.0 + colors.z);
     color = (color - 0.5) * (1.0 + colors.y) + 0.5;
-    color = saturate(color * (1.0 + colors.x) * (1.0 + 0.22 * beat));
+    color = saturate(color * (1.0 + colors.x));
 
     // Light: beams from a sun above the picture, which drift and breathe. The sun moves a little with the
-    // mouse, and a beat makes the beams stronger.
+    // mouse.
     [branch] if (effects.y > 0.0) {
         float2 away = here - float2(clock.y * (0.2 + 0.1 * mouse.x), -0.32);
         float turn = atan2(away.x, away.y);
@@ -1326,7 +1287,7 @@ float4 paint(Corner corner) : SV_Target {
         beams = smoothstep(0.36, 0.84, beams);
         float near = saturate(1.0 - length(away) / 1.75);
         float glow = (beams * near * near + 0.22 * near * near * near) * (0.86 + 0.14 * sin(seconds * 0.55));
-        float3 shine = float3(1.0, 0.92, 0.76) * saturate(glow * effects.y * 0.75 * (1.0 + 1.5 * beat));
+        float3 shine = float3(1.0, 0.92, 0.76) * saturate(glow * effects.y * 0.75);
         color = 1.0 - (1.0 - color) * (1.0 - shine);
     }
 

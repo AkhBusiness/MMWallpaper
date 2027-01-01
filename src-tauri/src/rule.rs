@@ -2,7 +2,7 @@
 //!
 //! A rule is read once, when its scene is opened, and worked out for every drawing. It can use numbers,
 //! `+ - * /`, brackets, `sin cos abs min max`, and these names: `t` (seconds), `mouse_x` and `mouse_y`
-//! (where the mouse is, from -1 to 1), `beat` (the music's beat, from 0 to 1) and `pi`. The editor
+//! (where the mouse is, from -1 to 1) and `pi`. The editor
 //! reads rules the same way, in `src/editor.js`.
 
 /// What a rule can ask for at the moment of a drawing.
@@ -11,7 +11,6 @@ pub struct Values {
     pub t: f32,
     pub mouse_x: f32,
     pub mouse_y: f32,
-    pub beat: f32,
 }
 
 enum Part {
@@ -19,7 +18,6 @@ enum Part {
     T,
     MouseX,
     MouseY,
-    Beat,
     Minus(Box<Part>),
     Two(char, Box<Part>, Box<Part>),
     Call(&'static str, Vec<Part>),
@@ -27,9 +25,8 @@ enum Part {
 
 pub struct Rule {
     part: Part,
-    /// Whether it asks where the mouse is, or for the beat. Those are only looked up when some rule wants them.
+    /// Whether it asks where the mouse is. That is only looked up when some rule wants it.
     pub mouse: bool,
-    pub beat: bool,
 }
 
 /// The functions, each with how many numbers it takes.
@@ -39,7 +36,6 @@ struct Reader<'a> {
     text: &'a [u8],
     at: usize,
     mouse: bool,
-    beat: bool,
 }
 
 impl Reader<'_> {
@@ -112,10 +108,6 @@ impl Reader<'_> {
                 self.mouse = true;
                 Some(if name == "mouse_x" { Part::MouseX } else { Part::MouseY })
             }
-            "beat" => {
-                self.beat = true;
-                Some(Part::Beat)
-            }
             _ => None,
         }
     }
@@ -127,10 +119,10 @@ impl Rule {
         if text.trim().is_empty() || text.len() > 200 {
             return None;
         }
-        let mut reader = Reader { text: text.as_bytes(), at: 0, mouse: false, beat: false };
+        let mut reader = Reader { text: text.as_bytes(), at: 0, mouse: false };
         let part = reader.sum()?;
         // Nothing may be left over.
-        reader.next().is_none().then_some(Rule { part, mouse: reader.mouse, beat: reader.beat })
+        reader.next().is_none().then_some(Rule { part, mouse: reader.mouse })
     }
 
     /// What the rule gives at this moment. A result that is no number, as after dividing by zero, counts as 0.
@@ -146,7 +138,6 @@ fn work_out(part: &Part, values: &Values) -> f32 {
         Part::T => values.t,
         Part::MouseX => values.mouse_x,
         Part::MouseY => values.mouse_y,
-        Part::Beat => values.beat,
         Part::Minus(inner) => -work_out(inner, values),
         Part::Two(sign, left, right) => {
             let (left, right) = (work_out(left, values), work_out(right, values));
@@ -180,23 +171,22 @@ mod tests {
 
     #[test]
     fn rules_are_worked_out() {
-        let now = Values { t: 2.0, mouse_x: -0.5, mouse_y: 0.25, beat: 1.0 };
+        let now = Values { t: 2.0, mouse_x: -0.5, mouse_y: 0.25 };
         assert_eq!(at("1 + 2 * 3", now), Some(7.0));
         assert_eq!(at("(1 + 2) * 3", now), Some(9.0));
         assert_eq!(at("-t * 2 - -1", now), Some(-3.0));
         assert_eq!(at("0.5*mouse_x+mouse_y", now), Some(0.0));
-        assert_eq!(at("max(beat, 0.5) + min(2, abs(-3))", now), Some(3.0));
+        assert_eq!(at("max(t, 0.5) + min(2, abs(-3))", now), Some(4.0));
         assert!((at("0.02 * sin(t * pi)", now).unwrap()).abs() < 1e-6);
         assert_eq!(at("1 / 0", now), Some(0.0));
     }
 
     #[test]
     fn wrong_rules_are_not_read() {
-        for wrong in ["", "   ", "1 +", "sin()", "sin(1, 2)", "min(1)", "2 3", "(1", "wind", "t)", "1..2"] {
+        for wrong in ["", "   ", "1 +", "sin()", "sin(1, 2)", "min(1)", "2 3", "(1", "wind", "beat", "t)", "1..2"] {
             assert!(Rule::read(wrong).is_none(), "{wrong}");
         }
-        let rule = Rule::read("mouse_x + beat").unwrap();
-        assert!(rule.mouse && rule.beat);
+        assert!(Rule::read("mouse_x + 1").unwrap().mouse);
         assert!(!Rule::read("sin(t)").unwrap().mouse);
     }
 }
