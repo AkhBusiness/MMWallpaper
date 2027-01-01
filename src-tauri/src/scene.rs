@@ -1303,13 +1303,14 @@ float4 paint(Corner corner) : SV_Target {
             float2 box = floor(grid);
             float2 inside = frac(grid);
             float drop = chance(box + 37.0 * float(sheet));
-            float there = step(drop, 0.08 + 0.42 * effects.z);
+            // A little rain is a few drops: how many there are starts from none.
+            float there = step(drop, 0.5 * effects.z);
             float middle = 0.5 + 0.6 * (frac(drop * 61.3) - 0.5);
             float streak = 1.0 - smoothstep(0.02, 0.08, abs(inside.x - middle));
             float tail = smoothstep(0.58, 1.0, inside.y) * (1.0 - smoothstep(0.97, 1.0, inside.y));
             wet += streak * tail * there * (0.6 - 0.14 * float(sheet));
         }
-        color = lerp(color, float3(0.80, 0.86, 0.93), saturate(wet) * (0.4 + 0.35 * effects.z));
+        color = lerp(color, float3(0.80, 0.86, 0.93), saturate(wet) * (0.45 + 0.3 * effects.z));
     }
 
     // Snow: four sheets of round flakes that sink and sway, the nearer ones larger and faster.
@@ -1326,7 +1327,7 @@ float4 paint(Corner corner) : SV_Target {
             float pick = chance(box + 17.0 * float(sheet));
             float2 middle = 0.5 + 0.56 * (float2(frac(pick * 57.13), frac(pick * 113.71)) - 0.5);
             float radius = 0.06 + 0.10 * frac(pick * 271.9);
-            float there = step(pick, 0.10 + 0.5 * effects.w);
+            float there = step(pick, 0.6 * effects.w);
             white += (1.0 - smoothstep(radius * 0.35, radius, length(inside - middle))) * there * (0.95 - 0.16 * float(sheet));
         }
         color = lerp(color, float3(1.0, 1.0, 1.0), saturate(white) * 0.92);
@@ -1343,6 +1344,27 @@ pub fn programs() -> &'static str {
 mod tests {
     use super::*;
 
+    /// Not a check: draws a picture with light rain and snow as it looks after seconds, minutes and
+    /// most of an hour, to see that the effects stay as they were chosen. Needs `MMW_SHOTS` and
+    /// `MMW_PICTURE`. Run it with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn draws_after_a_long_time() {
+        let shots = std::path::PathBuf::from(std::env::var_os("MMW_SHOTS").expect("MMW_SHOTS"));
+        let picture = std::path::PathBuf::from(std::env::var_os("MMW_PICTURE").expect("MMW_PICTURE"));
+        let look = Look { waves: 0.62, light: 0.27, rain: 0.06, snow: 0.09, brightness: -0.14, ..Default::default() };
+        for seconds in [5.0f32, 600.0, 1800.0, 3500.0] {
+            // Two drawings, the second one at this time.
+            render(&picture, How { fit: Fit::Fill, speed: 1.0, look }, (1280, 720), 2, 1.0 / seconds, |frame, pixels| {
+                if frame == 1 {
+                    // SAFETY: the thread uses COM while `render` runs.
+                    unsafe { crate::export::png(&shots.join(format!("long-{seconds}.png")), pixels, (1280, 720)).unwrap() };
+                }
+                true
+            })
+            .unwrap();
+        }
+    }
     /// Not a check: draws the new kinds of layer into pictures, and saves a short video and a GIF, to
     /// be looked at. Needs `MMW_SHOTS` (a folder for them) and `MMW_PICTURE` (a picture to start from).
     /// Run it with `--ignored --nocapture`.

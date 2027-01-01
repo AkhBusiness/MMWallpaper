@@ -23,29 +23,6 @@
 
   <div id="tab-wallpapers" class="page" role="tabpanel">
     <div id="board">
-      <div>
-        <div class="row between">
-          <p class="muted small" id="mapTip">Drag a wallpaper onto a screen, or click a screen and then a wallpaper.</p>
-          <div id="mode" class="row" role="group" aria-label="How the screens are used" hidden>
-            <button id="modeEach">One per screen</button>
-            <button id="modeAll">One over all screens</button>
-          </div>
-        </div>
-        <div id="mapFrame"><div id="map"></div></div>
-        <div class="row between head">
-          <h2>Your wallpapers</h2>
-          <div class="row">
-            <button id="pageBtn" aria-expanded="false">Add a web page</button>
-            <button id="addBtn">Add files</button>
-          </div>
-        </div>
-        <form id="pageForm" class="planForm" hidden>
-          <input id="pageAddress" type="text" placeholder="A link, such as https://example.com" aria-label="Link to the web page" dir="ltr" spellcheck="false" autocomplete="off">
-          <button class="primary">Add</button>
-        </form>
-        <p id="empty" class="muted small">Add videos, pictures or web pages, or drop files anywhere on this window. They are kept here.</p>
-        <ul id="tiles"></ul>
-      </div>
       <aside id="panel" aria-label="The chosen screen">
         <h2 id="panelTitle"></h2>
         <p id="panelSize" class="muted small"></p>
@@ -84,6 +61,29 @@
         </div>
         <button id="resetBtn">Reset old background</button>
       </aside>
+      <div>
+        <div id="mapHead" class="row">
+          <div id="mode" class="row" role="group" aria-label="How the screens are used" hidden>
+            <button id="modeEach">One per screen</button>
+            <button id="modeAll">One over all screens</button>
+          </div>
+          <p class="muted small" id="mapTip">Drag a wallpaper onto a screen, or click a screen and then a wallpaper.</p>
+        </div>
+        <div id="mapFrame"><div id="map"></div></div>
+        <div class="row head">
+          <h2>Your wallpapers</h2>
+          <div class="row">
+            <button id="pageBtn" aria-expanded="false">Add a web page</button>
+            <button id="addBtn">Add files</button>
+          </div>
+        </div>
+        <form id="pageForm" class="planForm" hidden>
+          <input id="pageAddress" type="text" placeholder="A link, such as https://example.com" aria-label="Link to the web page" dir="ltr" spellcheck="false" autocomplete="off">
+          <button class="primary">Add</button>
+        </form>
+        <p id="empty" class="muted small">Add videos, pictures or web pages, or drop files anywhere on this window. They are kept here.</p>
+        <ul id="tiles"></ul>
+      </div>
     </div>
   </div>
 
@@ -243,13 +243,11 @@
   </div>
 
   <div id="tab-icons" class="page" role="tabpanel" hidden>
-    <div class="row between">
-      <p class="muted small">These are Windows' own icons on your desktop. Before its first change, MMWallpaper keeps how they are, so that "Put everything back" can undo all of it.</p>
-      <button id="iconsBack" disabled>Put everything back</button>
-    </div>
+    <p class="muted small">These are Windows' own icons on your desktop. Before its first change, MMWallpaper keeps how they are, so that "Put everything back" can undo all of it.</p>
     <div class="options">
       <label class="pick"><span class="muted">Size</span><input id="iconSize" type="range" min="24" max="160" step="4" aria-label="Icon size"><span id="iconSizeText" class="muted"></span></label>
       <label class="check"><input id="iconsHidden" type="checkbox"> <span>Hide the icons</span></label>
+      <button id="iconsBack" disabled>Put everything back</button>
     </div>
     <section>
       <h2>Arrangements</h2>

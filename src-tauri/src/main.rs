@@ -732,7 +732,9 @@ fn remove_video(file: String, app: AppHandle, shared: State<Shared>) {
         }
         made::delete(&file);
     }
-    {
+    // Its effects and colors are kept while a screen still shows it.
+    let shown = shared.videos.lock().unwrap().values().any(|video| video.file == file);
+    if !shown {
         let mut looks = shared.looks.lock().unwrap();
         if looks.remove(&*file.to_string_lossy()).is_some() {
             let _ = shared.settings.set("looks", &serde_json::to_string(&*looks).unwrap_or_default());
@@ -925,7 +927,8 @@ fn reset(screen: String, app: AppHandle, shared: State<Shared>) {
 
 /// Changes how the video of a place is shown and heard. While a slider is being moved, `keep` is false:
 /// the video follows at once, and the settings file is only written when the slider is let go.
-#[tauri::command(async)]
+// Not on a thread of its own: while a slider or a widget is moved, its steps come quickly, and they must be taken in the order they came.
+#[tauri::command]
 fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Option<f32>, speed: Option<f32>, keep: bool, app: AppHandle, shared: State<Shared>) {
     let mut all = shared.options.lock().unwrap();
     let options = all.entry(place.clone()).or_default();
@@ -951,7 +954,8 @@ fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Opt
 /// Changes the effects and colors of a picture, wherever it is shown. change has only what is to change.
 /// While a slider is being moved, keep is false: the picture follows at once, and the settings file
 /// is only written when the slider is let go.
-#[tauri::command(async)]
+// Not on a thread of its own: while a slider or a widget is moved, its steps come quickly, and they must be taken in the order they came.
+#[tauri::command]
 fn set_look(file: String, change: HashMap<String, f32>, keep: bool, app: AppHandle, shared: State<Shared>) {
     let text = {
         let mut looks = shared.looks.lock().unwrap();
@@ -1245,7 +1249,8 @@ fn set_autostart(on: bool, shared: State<Shared>) -> Result<(), Failure> {
 
 /// Switches a widget of a screen on or off, or moves it. While it is being dragged, `keep` is false:
 /// the widget follows at once, and the settings file is only written when it is let go.
-#[tauri::command(async)]
+// Not on a thread of its own: while a slider or a widget is moved, its steps come quickly, and they must be taken in the order they came.
+#[tauri::command]
 fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y: Option<f32>, keep: bool, app: AppHandle, shared: State<Shared>) {
     let Some((_, kind)) = KINDS.iter().find(|(name, _)| *name == kind) else { return };
     let part = |value: Option<f32>, now: f32| value.filter(|v| v.is_finite()).map_or(now, |v| v.clamp(0.0, 1.0));

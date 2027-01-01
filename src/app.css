@@ -24,7 +24,10 @@ h2 { margin: 0; }
 button:where(.page *) { height: 32px; padding: 0 12px; }
 
 /* Wallpapers: the screens and the list on the left, what the chosen screen has on the right. */
-#board { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 24px; }
+/* Nothing sits at the right: every row is filled from the left, and the box of the chosen screen is the left column. */
+#board { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 24px; }
+#mapHead, .head { flex-wrap: wrap; gap: 8px 14px; }
+#mapHead p { margin: 0; }
 #mode button { border-radius: 16px; }
 #mode button[aria-pressed="true"], .pills button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 #mapFrame { display: flex; justify-content: center; margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
@@ -61,7 +64,7 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 .tile .where { display: block; min-height: 18px; font-size: 12px; color: var(--muted); }
 .tile.missing .where { color: var(--error); }
 .tile.missing .picture { opacity: .45; }
-.remove { position: absolute; top: 6px; inset-inline-end: 6px; width: 26px; height: 26px; padding: 0; border-radius: 13px; line-height: 1; font-size: 16px; opacity: 0; }
+.remove { position: absolute; top: 6px; left: 6px; width: 26px; height: 26px; padding: 0; border-radius: 13px; line-height: 1; font-size: 16px; opacity: 0; }
 #tiles li:hover .remove, .remove:focus-visible { opacity: 1; }
 /* The small copy of a video that follows the mouse while it is dragged. */
 .ghost { position: fixed; z-index: 10; width: 132px; aspect-ratio: 16 / 9; margin: -37px 0 0 -66px; border: 2px solid var(--accent); border-radius: 8px; background: var(--line) center / cover no-repeat; opacity: .9; pointer-events: none; }
@@ -99,7 +102,7 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 #edLayers li.target { box-shadow: inset 0 2px 0 var(--accent); }
 #edLayers li.whole { margin-top: 4px; padding-inline-start: 28px; }
 #edLayers input { flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--accent); }
-#edLayers .name { flex: 1; min-width: 0; height: 28px; padding: 0 4px; overflow: hidden; border: 0; background: none; text-align: start; text-overflow: ellipsis; cursor: grab; touch-action: none; }
+#edLayers .name { flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 4px; overflow: hidden; border: 0; background: none; text-align: start; text-overflow: ellipsis; cursor: grab; touch-action: none; }
 #edLayers .whole .name { cursor: pointer; }
 #edLayers .gone { flex: none; width: 24px; height: 24px; padding: 0; border: 0; background: none; font-size: 16px; line-height: 1; }
 #edLayerBox:not([hidden]), #edWholeBox:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
@@ -126,13 +129,13 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 
 /* Lists of things that were set up, each with its buttons, and the form that adds one. */
 .plans { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
-.plans li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.plans li { display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .plans li span { min-width: 0; overflow-wrap: anywhere; }
 .plans .now { color: var(--accent); font-weight: 600; }
 .planForm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .planForm button { flex: none; }
-.planForm select, .planForm input { flex: 1 1 130px; height: 32px; padding: 0 8px; }
-.planForm input[type="text"] { flex: 2 1 200px; }
+.planForm select, .planForm input { flex: 0 1 auto; width: auto; max-width: 240px; height: 32px; padding: 0 8px; }
+.planForm input[type="text"] { flex: 0 1 300px; width: 300px; max-width: 300px; }
 
 /* Desktop icons */
 .options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin-top: 14px; font-size: 13px; }
