@@ -331,7 +331,8 @@ $('plainBtn').addEventListener('click', () => setLook(Object.fromEntries(LOOKS.m
 
 // ---- Widgets ----
 
-const WIDGETS = [['clock', 'Clock'], ['bars', 'Sound bars']]
+// Each with its name, and a shorter one where the name does not fit the widget's small box.
+const WIDGETS = [['clock', 'Clock'], ['bars', 'Sound bars'], ['meter', 'Processor and memory', 'Processor'], ['weather', 'Weather']]
 // The widget that is being dragged now. What the app says about its place is not followed meanwhile.
 let dragged = null
 const parts = new Map()
@@ -345,7 +346,7 @@ function put(box, { x, y, width, height }) {
 
 const widgetOf = (kind) => screenOf(widgetScreen)?.widgets.find((widget) => widget.kind === kind)
 
-for (const [kind, title] of WIDGETS) {
+for (const [kind, title, short = title] of WIDGETS) {
   const check = el('input')
   check.type = 'checkbox'
   check.addEventListener('change', () => {
@@ -355,7 +356,7 @@ for (const [kind, title] of WIDGETS) {
   const line = el('label', 'check')
   line.append(check, el('span', '', title))
   $('switches').append(line)
-  const box = el('button', 'box', title)
+  const box = el('button', 'box', short)
   box.title = `Drag the ${title.toLowerCase()} to its place`
   makeWidgetDraggable(box, kind)
   $('stage').append(box)
@@ -370,6 +371,30 @@ const glassLine = el('label', 'check')
 glassLine.title = 'A plate behind each widget that shows the wallpaper blurred, so that the widget is easy to read'
 glassLine.append(glass, el('span', '', 'Glass plate'))
 $('switches').append(glassLine)
+
+// The weather widget's place: a city is typed, found at the weather service, and chosen from the matches.
+$('weatherForm').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  $('weatherFound').replaceChildren()
+  const { value, error } = await api.weatherFind($('weatherName').value)
+  say(error)
+  if (error) return
+  if (!value.length) return say(`No place called "${$('weatherName').value.trim()}" was found. Check the spelling, or try a larger city nearby.`)
+  $('weatherFound').replaceChildren(...value.map(({ label, place }) => {
+    const choose = el('button', '', 'Use')
+    choose.setAttribute('aria-label', `Use ${label}`)
+    choose.addEventListener('click', async () => {
+      await api.weatherSet({ place })
+      $('weatherFound').replaceChildren()
+      $('weatherName').value = ''
+      refresh()
+    })
+    const item = el('li')
+    item.append(choose, el('span', '', label))
+    return item
+  }))
+})
+$('weatherUnit').addEventListener('change', () => api.weatherSet({ fahrenheit: $('weatherUnit').value === 'f' }).then(refresh))
 
 // A widget follows the mouse on the small picture, and on the real screen at the same time.
 function makeWidgetDraggable(box, kind) {
@@ -663,6 +688,15 @@ function update() {
       if (dragged !== widget.kind) put(box, widget)
     }
     glass.checked = screen.glass
+    // The weather's place and measure show while this screen has the weather widget.
+    const weather = now.weather
+    $('weatherBox').hidden = !screen.widgets.some((widget) => widget.kind === 'weather' && widget.on)
+    $('weatherUnit').value = weather.fahrenheit ? 'f' : 'c'
+    const letter = weather.fahrenheit ? 'F' : 'C'
+    $('weatherNow').textContent = !weather.place ? 'No place is chosen yet: type a city and click Find.'
+      : weather.now ? `${weather.now.place}: ${Math.round(weather.now.temperature)}°${letter}, ${weather.now.words || 'no word for this weather'}. Today ${Math.round(weather.now.high)}° / ${Math.round(weather.now.low)}°.`
+        : weather.failed ? `The weather for ${weather.place} could not be fetched. It is tried again in a few minutes.`
+          : `Fetching the weather for ${weather.place}\u2026`
     const any = screen.widgets.some((widget) => widget.on)
     $('stage').hidden = !any
     $('stageTip').hidden = !any

@@ -197,6 +197,19 @@
     <p class="muted small">Widgets lie on top of the wallpaper, under the desktop icons. They also show on your normal background.</p>
     <div id="widgetScreens" class="row pills" role="group" aria-label="Screen"></div>
     <div id="switches" class="row"></div>
+    <div id="weatherBox" hidden>
+      <form id="weatherForm" class="planForm">
+        <input id="weatherName" type="text" placeholder="City for the weather, such as London" aria-label="City for the weather" dir="auto" spellcheck="false" autocomplete="off">
+        <button class="primary">Find</button>
+        <select id="weatherUnit" aria-label="Measure">
+          <option value="c">Celsius</option>
+          <option value="f">Fahrenheit</option>
+        </select>
+      </form>
+      <ul id="weatherFound" class="plans"></ul>
+      <p id="weatherNow" class="muted small" dir="auto"></p>
+      <p class="muted small">Weather data by Open-Meteo.com. Only the name you type and the place you choose are sent there.</p>
+    </div>
     <div id="stage"></div>
     <p id="stageTip" class="muted small">Drag a widget to its place on the screen.</p>
   </div>

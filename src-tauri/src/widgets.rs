@@ -1,4 +1,5 @@
-//! The widgets on top of the wallpaper: a clock and sound bars, each on a plate of glass.
+//! The widgets on top of the wallpaper: a clock, sound bars, how busy the processor and the memory
+//! are, and the weather, each on a plate of glass.
 //!
 //! Every screen with a widget has one see-through window between the wallpaper and the desktop's icons.
 //! Inside the desktop, Windows shows nothing but what the graphics card draws, so each widget is a small
@@ -13,6 +14,7 @@ use crate::{
     behind,
     sound::{Listener, BARS},
     wallpaper::{self, Fit, Screen},
+    weather,
 };
 use std::{
     ffi::c_void,
@@ -24,14 +26,14 @@ use std::{
 use windows::{
     core::{w, Interface, PCWSTR},
     Win32::{
-        Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM},
+        Foundation::{FILETIME, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, WPARAM},
         Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_LONGDATE, TIME_NOSECONDS},
         Graphics::{
             Direct2D::{
                 Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U},
                 D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Effect, ID2D1Factory1, ID2D1ImageBrush, ID2D1SolidColorBrush, CLSID_D2D1GaussianBlur,
                 D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
-                D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_IMAGE_BRUSH_PROPERTIES, D2D1_INTERPOLATION_MODE_LINEAR,
                 D2D1_PROPERTY_TYPE_ENUM, D2D1_PROPERTY_TYPE_FLOAT, D2D1_ROUNDED_RECT,
             },
@@ -40,8 +42,8 @@ use windows::{
             DirectComposition::{DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual},
             DirectWrite::{
                 DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-                DWRITE_WORD_WRAPPING_NO_WRAP,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP,
             },
             Dxgi::{
                 Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
@@ -53,8 +55,8 @@ use windows::{
         System::{
             Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
             LibraryLoader::GetModuleHandleW,
-            SystemInformation::GetLocalTime,
-            Threading::GetCurrentThreadId,
+            SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX},
+            Threading::{GetCurrentThreadId, GetSystemTimes},
         },
         UI::{
             Shell::{DesktopWallpaper, IDesktopWallpaper, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH},
@@ -72,6 +74,9 @@ use windows_numerics::Matrix3x2;
 pub enum Kind {
     Clock,
     Bars,
+    /// How busy the processor is, and how full the memory.
+    Meter,
+    Weather,
 }
 
 /// Whether a widget is shown on a screen, and where its middle is: 0 is the left or top edge of the screen, 1 the right or bottom one.
@@ -88,13 +93,21 @@ pub struct Place {
 pub struct Chosen {
     pub clock: Place,
     pub bars: Place,
+    pub meter: Place,
+    pub weather: Place,
     /// Whether each widget lies on a plate of glass.
     pub glass: bool,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { clock: Place { on: false, x: 0.5, y: 0.22 }, bars: Place { on: false, x: 0.5, y: 0.84 }, glass: true }
+        Self {
+            clock: Place { on: false, x: 0.5, y: 0.22 },
+            bars: Place { on: false, x: 0.5, y: 0.84 },
+            meter: Place { on: false, x: 0.16, y: 0.5 },
+            weather: Place { on: false, x: 0.84, y: 0.5 },
+            glass: true,
+        }
     }
 }
 
@@ -103,11 +116,13 @@ impl Chosen {
         match kind {
             Kind::Clock => &mut self.clock,
             Kind::Bars => &mut self.bars,
+            Kind::Meter => &mut self.meter,
+            Kind::Weather => &mut self.weather,
         }
     }
 
-    fn all(&self) -> [(Kind, Place); 2] {
-        [(Kind::Clock, self.clock), (Kind::Bars, self.bars)]
+    pub fn all(&self) -> [(Kind, Place); 4] {
+        [(Kind::Clock, self.clock), (Kind::Bars, self.bars), (Kind::Meter, self.meter), (Kind::Weather, self.weather)]
     }
 }
 
@@ -128,6 +143,8 @@ fn inner(kind: Kind, screen: &Screen) -> (i32, i32) {
     match kind {
         Kind::Clock => ((clock_text_size(screen) * 5.4).min(width) as i32, (clock_text_size(screen) * 1.85) as i32),
         Kind::Bars => ((width * 0.36) as i32, (height * 0.15) as i32),
+        Kind::Meter => ((width * 0.17) as i32, (height * 0.1) as i32),
+        Kind::Weather => ((width * 0.19) as i32, (height * 0.1) as i32),
     }
 }
 
@@ -414,6 +431,10 @@ struct Item {
     /// The bars' heights as they are drawn now.
     heights: [f32; BARS],
     live: bool,
+    /// How busy the processor is and how full the memory, each from 0 to 1, as the meter shows them now.
+    load: [f32; 2],
+    /// The weather as it is drawn now.
+    report: Option<weather::Report>,
     /// Something about it has changed, so it must be drawn again.
     stale: bool,
 }
@@ -428,6 +449,10 @@ struct Drawer {
     deaf_since: Option<Instant>,
     /// The fast timer, while anything moves.
     fast: Option<usize>,
+    /// The processor's times at the last look, to tell how busy it was since, and when that look was.
+    times: Option<(u64, u64, Instant)>,
+    /// How busy the processor is and how full the memory, each from 0 to 1.
+    load: [f32; 2],
 }
 
 impl Drawer {
@@ -509,6 +534,14 @@ impl Drawer {
         if self.tools.is_none() {
             self.tools = Some(Tools::new()?);
         }
+        // The processor and the memory are only looked at while a meter shows them, about once a second.
+        if wanted.iter().any(|layout| layout.chosen.meter.on) {
+            Self::measure(&mut self.times, &mut self.load);
+        } else {
+            self.times = None;
+        }
+        let load = self.load;
+        let report = weather::now();
         let tools = self.tools.as_ref().unwrap();
         let (parent, icons) = wallpaper::desktop()?;
         let screens: Vec<Screen> = self.layouts.iter().map(|layout| layout.screen.clone()).collect();
@@ -580,6 +613,19 @@ impl Drawer {
                             item.stale = true;
                         }
                     }
+                    Kind::Meter => {
+                        // Drawn again when a number on it would read differently.
+                        if (0..2).any(|at| (load[at] * 100.0).round() != (item.load[at] * 100.0).round()) {
+                            item.load = load;
+                            item.stale = true;
+                        }
+                    }
+                    Kind::Weather => {
+                        if item.report != report {
+                            item.report = report.clone();
+                            item.stale = true;
+                        }
+                    }
                 }
             }
             draw_stale(tools, layer)?;
@@ -588,6 +634,31 @@ impl Drawer {
             tools.layers.Commit()?;
         }
         Ok(())
+    }
+
+    /// Looks how busy the processor has been since the last look, and how full the memory is.
+    unsafe fn measure(times: &mut Option<(u64, u64, Instant)>, load: &mut [f32; 2]) {
+        let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+        if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_err() {
+            return;
+        }
+        let whole = |time: FILETIME| (time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64;
+        // The second number counts the time spent idle too.
+        let (idle, all) = (whole(idle), whole(kernel) + whole(user));
+        match *times {
+            // Not more often than about once a second: over a shorter time the number jumps about.
+            Some((_, _, when)) if when.elapsed() < Duration::from_millis(900) => return,
+            Some((idle_before, all_before, _)) if all > all_before => {
+                let idle_part: f32 = idle.saturating_sub(idle_before) as f32 / (all - all_before) as f32;
+                load[0] = (1.0 - idle_part).clamp(0.0, 1.0);
+            }
+            _ => {}
+        }
+        *times = Some((idle, all, Instant::now()));
+        let mut memory = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        if GlobalMemoryStatusEx(&mut memory).is_ok() {
+            load[1] = memory.dwMemoryLoad as f32 / 100.0;
+        }
     }
 
     /// One step of what moves: the bars follow the sound, a digit rolls on, and glass follows the wallpaper behind it.
@@ -733,7 +804,7 @@ unsafe fn make_item(tools: &Tools, kind: Kind, screen: &Screen, glass: bool) -> 
     let piece = tools.layers.CreateVisual()?;
     piece.SetContent(&surface)?;
     // Drawn for the first time once its place is known.
-    Ok(Item { kind, size, inner: inner(kind, screen), room: room(screen, glass), surface, paper, piece, corner: (i32::MIN, i32::MIN), text: String::new(), was: None, heights: [0.0; BARS], live: false, stale: true })
+    Ok(Item { kind, size, inner: inner(kind, screen), room: room(screen, glass), surface, paper, piece, corner: (i32::MIN, i32::MIN), text: String::new(), was: None, heights: [0.0; BARS], live: false, load: [0.0; 2], report: None, stale: true })
 }
 
 /// Draws again every widget of a screen that has changed, and shows the result.
@@ -783,6 +854,8 @@ unsafe fn paint(tools: &Tools, behind: Option<&Behind>, item: &Item, screen: &Sc
             paint_bars(tools, item);
             Ok(())
         }
+        Kind::Meter => paint_meter(tools, item, screen),
+        Kind::Weather => paint_weather(tools, item, screen),
     };
     pen.SetTransform(&Matrix3x2::identity());
     painted
@@ -884,6 +957,65 @@ unsafe fn paint_bars(tools: &Tools, item: &Item) {
     }
 }
 
+/// A way of writing for the smaller widgets: from the left edge, in the middle, or up to the right edge.
+unsafe fn lettering(tools: &Tools, size: f32, side: DWRITE_TEXT_ALIGNMENT) -> windows::core::Result<IDWriteTextFormat> {
+    let style = tools.letters.CreateTextFormat(w!("Segoe UI Variable Display"), None, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+    style.SetTextAlignment(side)?;
+    style.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+    Ok(style)
+}
+
+/// One piece of text with its soft shadow, cut off where its place ends.
+unsafe fn written(tools: &Tools, text: &str, style: &IDWriteTextFormat, area: D2D_RECT_F, size: f32) {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    for (down, brush) in [(size * 0.07, &tools.shadow), (size * 0.03, &tools.shadow), (0.0, &tools.white)] {
+        let area = D2D_RECT_F { top: area.top + down, bottom: area.bottom + down, ..area };
+        tools.pen.DrawText(&units, style, &area, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    }
+}
+
+/// The meter: two lines, each a name, a number in hundredths, and under them a bar that is filled that far.
+unsafe fn paint_meter(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
+    let size = screen.height as f32 * 0.022;
+    let (names, numbers) = (lettering(tools, size, DWRITE_TEXT_ALIGNMENT_LEADING)?, lettering(tools, size, DWRITE_TEXT_ALIGNMENT_TRAILING)?);
+    let thick = (size * 0.28).max(3.0);
+    for (line, (name, part)) in [("Processor", item.load[0]), ("Memory", item.load[1])].into_iter().enumerate() {
+        let top = line as f32 * height / 2.0;
+        let words = D2D_RECT_F { left: 0.0, top, right: width, bottom: top + size * 1.5 };
+        written(tools, name, &names, words, size);
+        written(tools, &format!("{:.0}%", part * 100.0), &numbers, words, size);
+        let track = D2D_RECT_F { left: 0.0, top: top + size * 1.6, right: width, bottom: top + size * 1.6 + thick };
+        tools.pen.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: track, radiusX: thick / 2.0, radiusY: thick / 2.0 }, &tools.edge);
+        let filled = D2D_RECT_F { right: (width * part.clamp(0.0, 1.0)).max(thick), ..track };
+        tools.pen.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: filled, radiusX: thick / 2.0, radiusY: thick / 2.0 }, &tools.white);
+    }
+    Ok(())
+}
+
+/// The weather: how warm it is in large digits, the weather in words beside that, and under both the
+/// place with today's highest and lowest.
+unsafe fn paint_weather(tools: &Tools, item: &Item, screen: &Screen) -> windows::core::Result<()> {
+    let (width, height) = (item.inner.0 as f32, item.inner.1 as f32);
+    let big = screen.height as f32 * 0.05;
+    let small = big * 0.42;
+    // "-0" is no number anybody says.
+    let degrees = |warm: f32| format!("{:.0}°", if warm.round() == 0.0 { 0.0 } else { warm });
+    let Some(report) = &item.report else {
+        let middle = D2D_RECT_F { left: 0.0, top: (height - small * 1.5) / 2.0, right: width, bottom: (height + small * 1.5) / 2.0 };
+        written(tools, "No weather yet", &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_CENTER)?, middle, small);
+        return Ok(());
+    };
+    let top = D2D_RECT_F { left: 0.0, top: 0.0, right: width, bottom: big * 1.3 };
+    written(tools, &degrees(report.temperature), &lettering(tools, big, DWRITE_TEXT_ALIGNMENT_LEADING)?, top, big);
+    let beside = D2D_RECT_F { left: big * 2.1, top: big * 0.52, right: width, bottom: big * 0.52 + small * 1.5 };
+    written(tools, report.words, &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_TRAILING)?, beside, small);
+    let under = D2D_RECT_F { left: 0.0, top: big * 1.32, right: width, bottom: big * 1.32 + small * 1.5 };
+    written(tools, &report.place, &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_LEADING)?, D2D_RECT_F { right: width * 0.62, ..under }, small);
+    written(tools, &format!("{} / {}", degrees(report.high), degrees(report.low)), &lettering(tools, small, DWRITE_TEXT_ALIGNMENT_TRAILING)?, under, small);
+    Ok(())
+}
+
 /// The time and, on a second line, the date, written the way this person has set Windows to write them.
 unsafe fn clock_text() -> String {
     let now = GetLocalTime();
@@ -960,7 +1092,17 @@ mod tests {
                 let wallpaper = tools.pen.CreateBitmap(whole, Some(pixels.as_ptr() as *const c_void), 1920 * 4, &canvas(D2D1_BITMAP_OPTIONS_NONE)).unwrap();
                 let target = tools.pen.CreateBitmap(whole, None, 0, &canvas(D2D1_BITMAP_OPTIONS_TARGET)).unwrap();
                 let mut items = Vec::new();
-                for (kind, place, plate) in [(Kind::Clock, (0.25, 0.25), true), (Kind::Bars, (0.25, 0.75), true), (Kind::Clock, (0.75, 0.25), false), (Kind::Bars, (0.75, 0.75), false)] {
+                let places = [
+                    (Kind::Clock, (0.25, 0.25), true),
+                    (Kind::Bars, (0.25, 0.75), true),
+                    (Kind::Clock, (0.75, 0.25), false),
+                    (Kind::Bars, (0.75, 0.75), false),
+                    (Kind::Meter, (0.25, 0.5), true),
+                    (Kind::Weather, (0.5, 0.5), true),
+                    (Kind::Meter, (0.75, 0.5), false),
+                    (Kind::Weather, (0.5, 0.12), frame != 2),
+                ];
+                for (kind, place, plate) in places {
                     let mut item = make_item(&tools, kind, &screen, plate).unwrap();
                     item.corner = corner(kind, Place { on: true, x: place.0, y: place.1 }, &screen, plate);
                     item.text = "12:59 PM\nFriday, January 1, 2027".into();
@@ -970,6 +1112,11 @@ mod tests {
                         2 => Some(("9:59 AM\nFriday, January 1, 2027".into(), Instant::now() - Duration::from_secs_f32(ROLL * 0.45))),
                         _ => None,
                     };
+                    item.load = [0.37, 0.64];
+                    // The weather widget at the top has nothing to show yet in the first picture.
+                    if place.1 > 0.2 || frame > 0 {
+                        item.report = Some(weather::Report { place: "London".into(), temperature: -0.4, high: 4.6, low: -2.3, words: "Partly cloudy", fahrenheit: false });
+                    }
                     for (at, height) in item.heights.iter_mut().enumerate() {
                         *height = 0.15 + 0.8 * ((at as f32 * 0.37).sin() * 0.5 + 0.5);
                     }

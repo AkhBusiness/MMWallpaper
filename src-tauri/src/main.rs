@@ -12,6 +12,7 @@ mod thumbs;
 mod wallpaper;
 mod web;
 mod watch;
+mod weather;
 mod widgets;
 
 use pmm_common::{settings::Settings, store::Store};
@@ -139,6 +140,11 @@ struct Shared {
     scenes: Scenes,
     /// The effects and colors of each picture, by its file. Kept in the settings file.
     looks: Mutex<HashMap<String, Look>>,
+    /// The weather widget's place and measure. Kept in the settings file.
+    weather: Mutex<WeatherKept>,
+    /// When the weather was last asked for, and whether that worked.
+    weather_tried: Mutex<Option<(Instant, bool)>>,
+    weather_busy: AtomicBool,
     settings: Settings,
     /// The name of the settings folder and of the line that starts the app with Windows.
     name: &'static str,
@@ -276,6 +282,38 @@ impl Shared {
         How { fit: options.fit, speed: options.speed, look }
     }
 
+    /// Fetches the weather when it is time: every half hour while a weather widget shows, and a place
+    /// is chosen. After a try that did not work, again after five minutes.
+    fn weather_due(&self, app: &AppHandle) {
+        let kept = self.weather.lock().unwrap().clone();
+        let Some(place) = kept.place.clone() else { return };
+        if !self.chosen.lock().unwrap().values().any(|chosen| chosen.weather.on) {
+            return;
+        }
+        let wait = |fine: bool| Duration::from_secs(if fine { 30 * 60 } else { 5 * 60 });
+        if self.weather_tried.lock().unwrap().is_some_and(|(when, fine)| when.elapsed() < wait(fine)) {
+            return;
+        }
+        // One at a time.
+        if self.weather_busy.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let app = app.clone();
+        thread::spawn(move || {
+            let shared = app.state::<Shared>();
+            let got = weather::fetch(&place, kept.fahrenheit());
+            *shared.weather_tried.lock().unwrap() = Some((Instant::now(), got.is_ok()));
+            if let Ok(report) = got {
+                // Only if the place was not changed meanwhile.
+                if shared.weather.lock().unwrap().place.as_ref() == Some(&place) {
+                    weather::set(Some(report));
+                }
+            }
+            shared.weather_busy.store(false, Ordering::Relaxed);
+            let _ = app.emit("changed", ());
+        });
+    }
+
     /// The folder that holds the scenes made in the editor, each in a folder of its own.
     fn scenes_folder(&self) -> PathBuf {
         self.pictures.with_file_name("scenes")
@@ -307,6 +345,7 @@ impl Shared {
         *self.changes.lock().unwrap() = self.settings.get("changes").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.rules.lock().unwrap() = self.settings.get("rules").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.looks.lock().unwrap() = self.settings.get("looks").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.weather.lock().unwrap() = self.settings.get("weather").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         *self.icons.lock().unwrap() = self.settings.get("icons").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         self.watch_programs();
         let files: HashMap<String, String> = self.settings.get("videos").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
@@ -532,7 +571,41 @@ struct Widget {
     height: f32,
 }
 
-const KINDS: [(&str, Kind); 2] = [("clock", Kind::Clock), ("bars", Kind::Bars)];
+const KINDS: [(&str, Kind); 4] = [("clock", Kind::Clock), ("bars", Kind::Bars), ("meter", Kind::Meter), ("weather", Kind::Weather)];
+
+/// What is kept about the weather widget: the place it shows, and in which measure. Without a choice,
+/// the measure is the one Windows is set to.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct WeatherKept {
+    place: Option<weather::Place>,
+    fahrenheit: Option<bool>,
+}
+
+impl WeatherKept {
+    fn fahrenheit(&self) -> bool {
+        self.fahrenheit.unwrap_or_else(windows_measures_in_fahrenheit)
+    }
+}
+
+/// Whether Windows is set to a place that measures in feet, pounds and degrees Fahrenheit.
+fn windows_measures_in_fahrenheit() -> bool {
+    use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IMEASURE, LOCALE_RETURN_NUMBER};
+    let mut measure = [0u16; 2];
+    // SAFETY: the answer is a number that fits the two units it is given.
+    let told = unsafe { GetLocaleInfoEx(None, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, Some(&mut measure)) };
+    told > 0 && measure[0] == 1
+}
+
+/// The weather, for the page.
+#[derive(Serialize)]
+struct WeatherShown {
+    place: Option<String>,
+    fahrenheit: bool,
+    now: Option<weather::Report>,
+    /// The last try to fetch it did not work.
+    failed: bool,
+}
 
 #[derive(Serialize)]
 struct Shown {
@@ -600,6 +673,7 @@ fn address_of(page: &Path) -> Option<String> {
 
 #[derive(Serialize)]
 struct Everything {
+    weather: WeatherShown,
     screens: Vec<Row>,
     library: Vec<Item>,
     changes: Vec<Planned>,
@@ -677,7 +751,14 @@ fn state(shared: State<Shared>) -> Everything {
     let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), page: is_page(file), picture: is_picture(file), scene: made::is_scene(file), missing: !is_there(file) }).collect();
     let changes = shared.changes.lock().unwrap();
     let changes = changes.iter().map(|change| Planned { at: change.at.clone(), program: change.program.clone(), name: name_of(&change.file), place: change.place.clone() }).collect();
-    Everything { screens, library, changes, rules, autostart: autostart::is_on(shared.name) }
+    let kept = shared.weather.lock().unwrap().clone();
+    let weather = WeatherShown {
+        fahrenheit: kept.fahrenheit(),
+        place: kept.place.map(|place| place.name),
+        now: weather::now(),
+        failed: shared.weather_tried.lock().unwrap().is_some_and(|(_, fine)| !fine),
+    };
+    Everything { weather, screens, library, changes, rules, autostart: autostart::is_on(shared.name) }
 }
 
 /// The kinds of video that Windows itself can play.
@@ -1275,8 +1356,40 @@ fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y:
     shared.show_widgets();
     if keep {
         let _ = shared.settings.set("widgets", &text);
+        // A weather widget that was just switched on gets its weather at once.
+        shared.weather_due(&app);
         let _ = app.emit("changed", ());
     }
+}
+
+/// The places that have a name, for the weather widget. The name goes to the weather service.
+#[tauri::command(async)]
+fn weather_find(name: String) -> Result<Vec<weather::Found>, Failure> {
+    if name.trim().is_empty() {
+        return Err(Failure { error: "Type the name of a city first.".into() });
+    }
+    weather::find(&name).map_err(|_| Failure { error: "The weather service can't be reached. Check the internet connection.".into() })
+}
+
+/// Chooses the place of the weather widget, or its measure. The weather is fetched anew.
+#[tauri::command(async)]
+fn weather_set(place: Option<weather::Place>, fahrenheit: Option<bool>, app: AppHandle, shared: State<Shared>) {
+    let text = {
+        let mut kept = shared.weather.lock().unwrap();
+        if place.is_some() {
+            kept.place = place;
+        }
+        if fahrenheit.is_some() {
+            kept.fahrenheit = fahrenheit;
+        }
+        serde_json::to_string(&*kept).unwrap_or_default()
+    };
+    let _ = shared.settings.set("weather", &text);
+    // What shows now is for the place or the measure before.
+    weather::set(None);
+    *shared.weather_tried.lock().unwrap() = None;
+    shared.weather_due(&app);
+    let _ = app.emit("changed", ());
 }
 
 /// Shows the app's window. It is made anew each time, so that it uses no memory while it is closed.
@@ -1387,6 +1500,9 @@ fn main() {
                 web,
                 scenes,
                 looks: Mutex::default(),
+                weather: Mutex::default(),
+                weather_tried: Mutex::default(),
+                weather_busy: AtomicBool::new(false),
                 settings: Settings::new(name),
                 name,
                 videos: Mutex::default(),
@@ -1427,13 +1543,14 @@ fn main() {
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(5));
                 clock.state::<Shared>().turn(&clock);
+                clock.state::<Shared>().weather_due(&clock);
             });
             if !hidden {
                 open_window(&handle);
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, scene_open, scene_save, scene_programs, scene_export, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, scene_open, scene_save, scene_programs, scene_export, weather_find, weather_set, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

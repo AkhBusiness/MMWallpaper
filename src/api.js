@@ -54,6 +54,9 @@ window.api = {
   // Saves a scene as it moves: `kind` is 'video' or 'gif'. It asks where to save it, and tells how far it is.
   sceneExport: (file, kind, seconds, to = null) => call('scene_export', { file, kind, seconds, to }),
   onExport: (fn) => listen('export', (e) => fn(e.payload)),
+  // The weather widget: the places that have a name, and choosing one of them or the measure.
+  weatherFind: (name) => call('weather_find', { name }),
+  weatherSet: (change) => call('weather_set', { place: null, fahrenheit: null, ...change }),
   onChanged: (fn) => listen('changed', () => fn()),
   // A picture of a web page was taken and can be fetched now.
   onPictured: (fn) => listen('pictured', () => fn()),

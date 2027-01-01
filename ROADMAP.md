@@ -22,7 +22,7 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.13.0 | Editor, part 1: make a scene from a picture with layers and effects, paint where the waves move, and save it | Done |
 | 0.14.0 | Editor, part 2: particles (sparks and smoke as layers; rain and snow lie over the whole scene), rules that move a layer (small formulas; their `beat` was taken out in 0.15.1), save a scene as a video or GIF. Ready-made moving backgrounds: aurora, stars and floating dots. | Done |
 | 0.15.0 | Widgets, part 2: a glass plate behind each widget, see-through and blurred (over a web page only see-through), and clock digits that roll softly when the time changes | Done |
-| 0.16.0 | Widgets, part 3: more widgets: processor and memory, weather. Song name *(to decide: the owner took music out of the app in 0.15.1)* | Planned |
+| 0.16.0 | Widgets, part 3: more widgets: processor and memory, and the weather for a typed city (from Open-Meteo, as the owner chose). Song name *(to decide: the owner took music out of the app in 0.15.1)* | Built, waiting for the owner's test |
 | 0.17.0 | Scenes, part 3: scenes made of real 3D models, with a camera and lights | Planned |
 | 0.18.0 | Themes: one package that sets a wallpaper, the widgets, Windows' colors (accent color, light or dark) and icons (desktop, folders, This PC, Recycle Bin, mouse pointers), with a way to put everything back. The Start menu only gets its color and its place, left or middle: Windows allows no more. Themes are files that are brought in one by one. | Planned |
 | 0.19.0 | Online library: browse, search, download, and share your own wallpapers, scenes and themes *(to decide: where it lives)* | Planned |
