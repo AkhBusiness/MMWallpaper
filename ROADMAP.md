@@ -21,7 +21,7 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.12.0 | Scenes, part 2: a picture follows the music and the mouse, and leans in space for a 3D look. Scenes made of real 3D models are not in it (to decide). | Done |
 | 0.13.0 | Editor, part 1: make a scene from a picture with layers and effects, paint where the waves move, and save it | Done |
 | 0.14.0 | Editor, part 2: particles (sparks and smoke as layers; rain and snow lie over the whole scene), rules that move a layer (small formulas), save a scene as a video or GIF. Ready-made moving backgrounds: aurora, stars and floating dots. | Done |
-| 0.15.0 | Widgets, part 2: a glass plate behind each widget, see-through and blurred, and clock digits that roll softly when the time changes | Planned |
+| 0.15.0 | Widgets, part 2: a glass plate behind each widget, see-through and blurred (over a web page only see-through), and clock digits that roll softly when the time changes | Built, waiting for the owner's test |
 | 0.16.0 | Online library: browse, search, download, and share your own *(to decide: where it lives)* | Planned |
 | 0.17.0 | Screensaver, and the Windows lock screen | Planned |
 | 0.18.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |

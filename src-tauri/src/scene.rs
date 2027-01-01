@@ -6,6 +6,7 @@
 //! With none of the moving effects the picture is drawn once, and then costs nothing at all.
 
 use crate::{
+    behind,
     made::{self, Layer},
     rule::{Rule, Values},
     sound::Listener,
@@ -365,6 +366,11 @@ struct Drawer {
     stage: Option<Stage>,
     /// Where it is drawn when there is no screen: see `render`.
     off: Option<Off>,
+    /// For each screen, the small copy of what is drawn there, for the glass of that screen's widgets.
+    /// Only drawn while widgets with glass are there.
+    smalls: Vec<Option<behind::Small>>,
+    /// This drawer's number among all that hand over small copies.
+    owner: u64,
     smooth: ID3D11SamplerState,
     numbers: ID3D11Buffer,
     /// The first screen as the graphics card knows it, to wait for the moment it shows a new picture.
@@ -451,6 +457,8 @@ impl Drawer {
             everywhere,
             stage: None,
             off: None,
+            smalls: Vec::new(),
+            owner: behind::owner(),
             smooth: smooth.unwrap(),
             numbers: numbers.unwrap(),
             pace: screens.first().and_then(|screen| output_of(screen)),
@@ -754,6 +762,7 @@ impl Drawer {
                 screens.push(Screen { id: String::new(), number: 0, main: true, left: 0, top: 0, width: off.size.0 as i32, height: off.size.1 as i32 });
             }
             self.pieces = pieces(*size, self.how.fit, &screens);
+            self.smalls.resize_with(self.pieces.len(), || None);
         }
         self.changed = true;
     }
@@ -842,6 +851,7 @@ impl Drawer {
         }
         context.PSSetShader(&self.painter, None);
         let mut lost = false;
+        let mut copied = false;
         for at in 0..self.pieces.len() {
             // A screen, or the sheet that stands in for one.
             let output = self.outputs.get(at);
@@ -869,10 +879,40 @@ impl Drawer {
                 context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
                 context.Draw(3, 0);
             }
+            // A small copy of the same drawing for the glass of this screen's widgets, while there are any.
+            // Without a screen it goes under the name of no screen, which only tests ask for.
+            let (name, whole) = match (output, &self.off) {
+                (Some(output), _) => (output.screen.id.as_str(), (output.screen.width, output.screen.height)),
+                (None, Some(off)) => ("", (off.size.0 as i32, off.size.1 as i32)),
+                (None, None) => break,
+            };
+            if behind::wanted(name) {
+                if self.smalls[at].is_none() {
+                    self.smalls[at] = behind::Small::new(&self.device, whole.0, whole.1).ok();
+                }
+                if let Some(small) = &self.smalls[at] {
+                    context.OMSetRenderTargets(Some(&[Some(small.target.clone())]), None);
+                    context.ClearRenderTargetView(&small.target, &[0.0, 0.0, 0.0, 1.0]);
+                    if let Some(Piece { to, .. }) = self.pieces[at] {
+                        let (left, top, right, bottom) = small.part(whole, to.left, to.top, to.right, to.bottom);
+                        context.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: left as f32, TopLeftY: top as f32, Width: (right - left) as f32, Height: (bottom - top) as f32, MinDepth: 0.0, MaxDepth: 1.0 }]));
+                        // The numbers are still the ones of this screen's own drawing.
+                        context.Draw(3, 0);
+                    }
+                    behind::drawn(name, self.owner, small);
+                    copied = true;
+                }
+            } else if self.smalls[at].take().is_some() {
+                behind::gone(self.owner, Some(name));
+            }
             // This fails when the graphics card was taken away, as after a driver update.
             if let Some(output) = output {
                 lost |= output.swap_chain.Present(0, DXGI_PRESENT(0)).is_err();
             }
+        }
+        if copied {
+            // So that the widgets' own graphics card tools see the copies now.
+            context.Flush();
         }
         lost
     }
@@ -927,6 +967,7 @@ pub fn render(file: &Path, how: How, size: (u32, u32), frames: u32, rate: f32, m
 
 impl Drop for Drawer {
     fn drop(&mut self) {
+        behind::gone(self.owner, None);
         // SAFETY: on the thread that made them.
         unsafe {
             for output in &self.outputs {
@@ -940,7 +981,7 @@ impl Drop for Drawer {
 
 /// Reads a picture file as rows of blue, green, red and alpha, with its width and height. A picture
 /// that is larger than its place needs is made smaller here, once and well, which also saves memory.
-unsafe fn read(file: &Path, place: (u32, u32)) -> windows::core::Result<(Vec<u8>, u32, u32)> {
+pub(crate) unsafe fn read(file: &Path, place: (u32, u32)) -> windows::core::Result<(Vec<u8>, u32, u32)> {
     let imaging: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
     let frame = imaging.CreateDecoderFromFilename(&HSTRING::from(file), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
     let (mut wide, mut high) = (0, 0);

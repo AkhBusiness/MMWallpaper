@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod behind;
 mod export;
 mod icons;
 mod made;
@@ -249,9 +250,16 @@ impl Shared {
     /// Shows the widgets as they were chosen, on the screens that are connected now.
     fn show_widgets(&self) {
         let chosen = self.chosen.lock().unwrap().clone();
+        // The screens that show a web page: the glass over those can't be blurred.
+        let pages: Vec<String> = {
+            let videos = self.videos.lock().unwrap();
+            let all = videos.get(ALL).is_some_and(|video| is_page(&video.file));
+            wallpaper::screens().into_iter().map(|screen| screen.id).filter(|id| all || (!videos.contains_key(ALL) && videos.get(id).is_some_and(|video| is_page(&video.file)))).collect()
+        };
         let layouts = wallpaper::screens()
             .into_iter()
             .map(|screen| Layout {
+                page: pages.contains(&screen.id),
                 chosen: chosen.get(&screen.id).copied().unwrap_or_default(),
                 // "Pause" in the menu is about the videos. All the rest that holds a video still lets the bars rest too.
                 live: matches!(self.why_paused(&screen.id), None | Some("user")),
@@ -500,6 +508,8 @@ struct Row {
     options: Options,
     turns: Turns,
     widgets: Vec<Widget>,
+    /// Whether this screen's widgets lie on plates of glass.
+    glass: bool,
 }
 
 /// A change that was asked for ahead, for the page.
@@ -654,13 +664,13 @@ fn state(shared: State<Shared>) -> Everything {
                 .iter()
                 .map(|(name, kind)| {
                     let place = *these.of(*kind);
-                    let [x, y, width, height] = widgets::shape(*kind, place, &screen);
+                    let [x, y, width, height] = widgets::shape(*kind, place, &screen, these.glass);
                     Widget { kind: name, on: place.on, x, y, width, height }
                 })
                 .collect();
             let options = options.get(&place).copied().unwrap_or_default();
             let turns = turns.get(&place).copied().unwrap_or_default();
-            Row { screen, video, place, options, turns, widgets }
+            Row { screen, video, place, options, turns, widgets, glass: these.glass }
         })
         .collect();
     let library = shared.library.lock().unwrap();
@@ -1251,11 +1261,14 @@ fn set_autostart(on: bool, shared: State<Shared>) -> Result<(), Failure> {
 /// the widget follows at once, and the settings file is only written when it is let go.
 // Not on a thread of its own: while a slider or a widget is moved, its steps come quickly, and they must be taken in the order they came.
 #[tauri::command]
-fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y: Option<f32>, keep: bool, app: AppHandle, shared: State<Shared>) {
+fn set_widget(screen: String, kind: String, on: Option<bool>, x: Option<f32>, y: Option<f32>, glass: Option<bool>, keep: bool, app: AppHandle, shared: State<Shared>) {
     let Some((_, kind)) = KINDS.iter().find(|(name, _)| *name == kind) else { return };
     let part = |value: Option<f32>, now: f32| value.filter(|v| v.is_finite()).map_or(now, |v| v.clamp(0.0, 1.0));
     let mut chosen = shared.chosen.lock().unwrap();
-    let place = chosen.entry(screen).or_default().of(*kind);
+    let these = chosen.entry(screen).or_default();
+    // The glass is one choice for all widgets of the screen.
+    these.glass = glass.unwrap_or(these.glass);
+    let place = these.of(*kind);
     *place = widgets::Place { on: on.unwrap_or(place.on), x: part(x, place.x), y: part(y, place.y) };
     let text = serde_json::to_string(&*chosen).unwrap_or_default();
     drop(chosen);

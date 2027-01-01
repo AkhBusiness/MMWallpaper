@@ -1,6 +1,6 @@
 {
   "name": "mmwallpaper",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Play a video as the desktop background, on Windows",
   "private": true,
   "scripts": {

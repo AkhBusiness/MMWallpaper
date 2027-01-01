@@ -323,6 +323,11 @@ struct Output {
 struct Player {
     /// The screens the video is drawn on. The first one's window takes the messages.
     outputs: Vec<Output>,
+    /// For each screen, a small copy of the video's picture, for the glass of that screen's widgets.
+    /// Only drawn while widgets with glass are there.
+    smalls: Vec<Option<crate::behind::Small>>,
+    /// This player's number among all that hand over small copies.
+    owner: u64,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     engine: IMFMediaEngine,
@@ -370,7 +375,8 @@ impl Player {
                 let pieces = vec![None; outputs.len()];
                 let pace = output_of(&screens[0]);
                 let options = Options::default();
-                Ok(Self { outputs, device, context, engine, pace, options, video: (0, 0), pieces, loaded: false, shown: false, paused: false, failed: false, checked: Instant::now() })
+                let smalls = outputs.iter().map(|_| None).collect();
+                Ok(Self { outputs, smalls, owner: crate::behind::owner(), device, context, engine, pace, options, video: (0, 0), pieces, loaded: false, shown: false, paused: false, failed: false, checked: Instant::now() })
             }
             Err(error) => {
                 for output in outputs {
@@ -563,6 +569,7 @@ impl Player {
         if (Interface::vtable(&self.engine).OnVideoStreamTick)(Interface::as_raw(&self.engine), &mut time) != S_OK {
             return;
         }
+        let mut copied = false;
         for (at, output) in self.outputs.iter().enumerate() {
             let Ok(target) = output.swap_chain.GetBuffer::<ID3D11Texture2D>(0) else { return };
             let whole = RECT { left: 0, top: 0, right: output.screen.width, bottom: output.screen.height };
@@ -582,10 +589,34 @@ impl Player {
                 }
             }
             drop(target);
+            // A small copy of the same picture for the glass of this screen's widgets, while there are any.
+            let screen = &output.screen;
+            if crate::behind::wanted(&screen.id) {
+                if self.smalls[at].is_none() {
+                    self.smalls[at] = crate::behind::Small::new(&self.device, screen.width, screen.height).ok();
+                }
+                if let Some(small) = &self.smalls[at] {
+                    self.context.ClearRenderTargetView(&small.target, &[0.0, 0.0, 0.0, 1.0]);
+                    if let Some(piece) = piece {
+                        let (left, top, right, bottom) = small.part((screen.width, screen.height), piece.to.left, piece.to.top, piece.to.right, piece.to.bottom);
+                        if right > left && bottom > top {
+                            let _ = self.engine.TransferVideoFrame(&small.texture, Some(&piece.from), &RECT { left, top, right, bottom }, Some(&MFARGB::default()));
+                        }
+                    }
+                    crate::behind::drawn(&screen.id, self.owner, small);
+                    copied = true;
+                }
+            } else if self.smalls[at].take().is_some() {
+                crate::behind::gone(self.owner, Some(&screen.id));
+            }
             // Only the first screen is waited for. This fails when the graphics card was taken away, as after a driver update.
             if output.swap_chain.Present(u32::from(at == 0), DXGI_PRESENT(0)).is_err() {
                 return self.fail(tell);
             }
+        }
+        if copied {
+            // So that the widgets' own graphics card tools see the copies now.
+            self.context.Flush();
         }
         if !self.shown {
             self.shown = true;
@@ -599,6 +630,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        crate::behind::gone(self.owner, None);
         // SAFETY: on the thread that made them.
         unsafe {
             let _ = self.engine.Shutdown();

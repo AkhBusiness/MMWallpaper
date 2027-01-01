@@ -362,6 +362,15 @@ for (const [kind, title] of WIDGETS) {
   parts.set(kind, { check, box })
 }
 
+// One more switch: whether this screen's widgets lie on plates of glass.
+const glass = el('input')
+glass.type = 'checkbox'
+glass.addEventListener('change', () => api.setWidget(widgetScreen, 'clock', { glass: glass.checked }).then(refresh))
+const glassLine = el('label', 'check')
+glassLine.title = 'A plate behind each widget that shows the wallpaper blurred, so that the widget is easy to read'
+glassLine.append(glass, el('span', '', 'Glass plate'))
+$('switches').append(glassLine)
+
 // A widget follows the mouse on the small picture, and on the real screen at the same time.
 function makeWidgetDraggable(box, kind) {
   // One message at a time: the newest place waits while the one before is on its way.
@@ -653,6 +662,7 @@ function update() {
       box.hidden = !widget.on
       if (dragged !== widget.kind) put(box, widget)
     }
+    glass.checked = screen.glass
     const any = screen.widgets.some((widget) => widget.on)
     $('stage').hidden = !any
     $('stageTip').hidden = !any
