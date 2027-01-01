@@ -11,6 +11,7 @@
   <h1 class="row"><img src="common/icon.svg" alt="" width="28" height="28">MMWallpaper</h1>
   <nav id="tabs" role="tablist" aria-label="Parts of MMWallpaper">
     <button role="tab" data-tab="wallpapers">Wallpapers</button>
+    <button role="tab" data-tab="editor">Editor</button>
     <button role="tab" data-tab="widgets">Widgets</button>
     <button role="tab" data-tab="changes">Changes and rules</button>
     <button role="tab" data-tab="icons">Desktop icons</button>
@@ -77,11 +78,82 @@
             </details>
             <button id="plainBtn">Picture as it is</button>
           </div>
+          <button id="editBtn" hidden>Edit this scene</button>
           <label class="pick"><span class="muted">Change</span><select id="every"></select></label>
           <select id="order" aria-label="Which video comes next"><option value="order">in order</option><option value="random">random</option></select>
         </div>
         <button id="resetBtn">Reset old background</button>
       </aside>
+    </div>
+  </div>
+
+  <div id="tab-editor" class="page" role="tabpanel" hidden>
+    <div id="edStart">
+      <p class="muted small">A scene is a picture with more pictures on top, each with its own waves and colors. Start from a picture, or open one of your scenes to change it.</p>
+      <div class="row head">
+        <h2>Start from a picture</h2>
+        <button id="edOther">Another picture</button>
+      </div>
+      <p id="edNoPictures" class="muted small">There are no pictures in Your wallpapers yet. Click "Another picture" to choose one.</p>
+      <ul id="edPictures" class="edTiles"></ul>
+      <h2 id="edScenesHead" class="head">Your scenes</h2>
+      <ul id="edScenes" class="edTiles"></ul>
+    </div>
+    <div id="edWork" hidden>
+      <div id="edBar" class="row" role="toolbar" aria-label="Tools of the editor">
+        <button id="edNew" title="Close this scene and start another">New</button>
+        <button id="edSave" class="primary" title="Save the scene into Your wallpapers">Save</button>
+        <input id="edName" type="text" placeholder="Name of the scene" aria-label="Name of the scene" dir="auto" spellcheck="false" autocomplete="off">
+        <span class="sep"></span>
+        <button id="edUndo" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="edRedo" title="Redo (Ctrl+Y)">Redo</button>
+        <span class="sep"></span>
+        <button id="edMove" aria-pressed="true" title="Move a layer and change its size">Move</button>
+        <button id="edBrush" aria-pressed="false" title="Paint where the layer's waves move">Brush</button>
+        <button id="edEraser" aria-pressed="false" title="Take paint away">Eraser</button>
+        <label class="pick" id="edSizeLine"><span class="muted">Size</span><input id="edSize" type="range" min="2" max="40" step="1" value="12" aria-label="Size of the brush"></label>
+        <span class="sep"></span>
+        <button id="edAdd" title="Put another picture on top, as a new layer">Add picture</button>
+      </div>
+      <div id="edBody">
+        <div id="edSide">
+          <h3>Layers</h3>
+          <ul id="edLayers"></ul>
+          <div id="edLayerBox">
+            <h3 id="edLayerTitle" dir="auto"></h3>
+            <label class="pick slide"><span class="muted">See-through</span><input type="range" data-ed="opacity" min="0" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Waves</span><input type="range" data-ed="waves" min="0" max="100" step="1"></label>
+            <p id="edPainted" class="muted small"></p>
+            <button id="edUnpaint" hidden>Waves everywhere again</button>
+            <label class="pick slide"><span class="muted">Brightness</span><input type="range" data-ed="brightness" min="-100" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Contrast</span><input type="range" data-ed="contrast" min="-100" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Color</span><input type="range" data-ed="color" min="-100" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Hue</span><input type="range" data-ed="hue" min="-180" max="180" step="1"></label>
+          </div>
+          <div id="edWholeBox" hidden>
+            <h3>Whole scene</h3>
+            <label class="pick slide"><span class="muted">Light</span><input type="range" data-whole="light" min="0" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Rain</span><input type="range" data-whole="rain" min="0" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Snow</span><input type="range" data-whole="snow" min="0" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">3D</span><input type="range" data-whole="depth" min="0" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Music</span><input type="range" data-whole="music" min="0" max="100" step="1"></label>
+            <label class="pick slide"><span class="muted">Mouse</span><input type="range" data-whole="mouse" min="0" max="100" step="1"></label>
+            <p class="muted small">Music shows on the desktop, not in this preview.</p>
+          </div>
+        </div>
+        <div id="edView">
+          <div id="edFrame">
+            <canvas id="edCanvas" role="img" aria-label="Preview of the scene"></canvas>
+            <div id="edOutline" hidden></div>
+            <div class="edHandle" data-corner="lt" hidden></div>
+            <div class="edHandle" data-corner="rt" hidden></div>
+            <div class="edHandle" data-corner="lb" hidden></div>
+            <div class="edHandle" data-corner="rb" hidden></div>
+            <div id="edRing" hidden></div>
+          </div>
+          <p id="edTipLine" class="muted small"><span id="edTip"></span> <strong id="edSaid" role="status"></strong></p>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -168,5 +240,6 @@
 </main>
 <script src="api.js"></script>
 <script src="renderer.js"></script>
+<script src="editor.js"></script>
 </body>
 </html>

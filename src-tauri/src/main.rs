@@ -2,6 +2,7 @@
 
 mod autostart;
 mod icons;
+mod made;
 mod scene;
 mod sound;
 mod thumbs;
@@ -265,6 +266,11 @@ impl Shared {
         How { fit: options.fit, speed: options.speed, look }
     }
 
+    /// The folder that holds the scenes made in the editor, each in a folder of its own.
+    fn scenes_folder(&self) -> PathBuf {
+        self.pictures.with_file_name("scenes")
+    }
+
     fn save(&self) {
         let files: HashMap<String, String> =
             self.videos.lock().unwrap().iter().map(|(screen, video)| (screen.clone(), video.file.to_string_lossy().into_owned())).collect();
@@ -460,7 +466,7 @@ impl Shared {
                 self.wallpaper.reset(&place);
                 self.scenes.reset(&place);
                 address_of(&file).ok_or(()).and_then(|address| self.web.play(&place, &on, &address, &thumbs::kept(&file, &self.pictures), options.sound))
-            } else if is_picture(&file) {
+            } else if is_picture(&file) || made::is_scene(&file) {
                 self.wallpaper.reset(&place);
                 self.web.reset(&place);
                 self.scenes.play(&place, &on, &file, self.how(&place, &file))
@@ -522,6 +528,8 @@ struct Shown {
     name: String,
     /// A web page, not a video.
     page: bool,
+    /// A scene that was made in the editor.
+    scene: bool,
     /// A picture that moves, with its effects and colors.
     look: Option<Look>,
     stage: &'static str,
@@ -537,6 +545,8 @@ struct Item {
     page: bool,
     /// A picture, not a video.
     picture: bool,
+    /// A scene that was made in the editor.
+    scene: bool,
     /// The file was deleted or moved, or its drive is not connected.
     missing: bool,
 }
@@ -595,6 +605,9 @@ struct RuleShown {
 }
 
 fn name_of(file: &Path) -> String {
+    if made::is_scene(file) {
+        return made::name(file);
+    }
     // A link is known by its site and what comes after, without the "https://".
     if let Some(address) = is_link(file).then(|| url::Url::parse(&file.to_string_lossy()).ok()).flatten() {
         return format!("{}{}", address.host_str().unwrap_or_default(), address.path().trim_end_matches('/'));
@@ -622,6 +635,7 @@ fn state(shared: State<Shared>) -> Everything {
                 file: video.file.to_string_lossy().into_owned(),
                 name: name_of(&video.file),
                 page: is_page(&video.file),
+                scene: made::is_scene(&video.file),
                 look: is_picture(&video.file).then(|| looks.get(&*video.file.to_string_lossy()).copied().unwrap_or_default()),
                 stage: match video.stage {
                     Stage::Waiting if stopped => "held",
@@ -648,7 +662,7 @@ fn state(shared: State<Shared>) -> Everything {
         })
         .collect();
     let library = shared.library.lock().unwrap();
-    let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), page: is_page(file), picture: is_picture(file), missing: !is_there(file) }).collect();
+    let library = library.iter().map(|file| Item { file: file.to_string_lossy().into_owned(), name: name_of(file), page: is_page(file), picture: is_picture(file), scene: made::is_scene(file), missing: !is_there(file) }).collect();
     let changes = shared.changes.lock().unwrap();
     let changes = changes.iter().map(|change| Planned { at: change.at.clone(), program: change.program.clone(), name: name_of(&change.file), place: change.place.clone() }).collect();
     Everything { screens, library, changes, rules, autostart: autostart::is_on(shared.name) }
@@ -694,17 +708,115 @@ fn remove_video(file: String, app: AppHandle, shared: State<Shared>) {
     library.retain(|other| *other != file);
     let _ = shared.library_file.save(&serde_json::json!(*library));
     drop(library);
+    thumbs::forget(&file, &shared.pictures);
+    // A scene lives in the app's own folder: it goes away from the screens that show it, and is deleted.
+    if made::is_scene(&file) && file.starts_with(shared.scenes_folder()) {
+        let places: Vec<String> = {
+            let mut videos = shared.videos.lock().unwrap();
+            let places: Vec<String> = videos.iter().filter(|(_, video)| video.file == file).map(|(place, _)| place.clone()).collect();
+            for place in &places {
+                videos.remove(place);
+            }
+            places
+        };
+        {
+            let _one_at_a_time = shared.syncing.lock().unwrap();
+            for place in &places {
+                shared.scenes.reset(place);
+            }
+        }
+        if !places.is_empty() {
+            shared.save();
+        }
+        made::delete(&file);
+    }
     {
         let mut looks = shared.looks.lock().unwrap();
         if looks.remove(&*file.to_string_lossy()).is_some() {
             let _ = shared.settings.set("looks", &serde_json::to_string(&*looks).unwrap_or_default());
         }
     }
-    thumbs::forget(&file, &shared.pictures);
     let _ = app.emit("changed", ());
 }
 
 const NOT_IN_LIST: &str = "That video is not in your list any more.";
+
+// ---- The editor ----
+
+/// Asks for pictures, for a scene in the editor. Gives their files.
+#[tauri::command(async)]
+fn pick_pictures(window: tauri::WebviewWindow) -> Vec<String> {
+    let app = window.app_handle();
+    let picked = app.dialog().file().set_parent(&window).add_filter("Pictures", &PICTURES).blocking_pick_files();
+    picked.unwrap_or_default().into_iter().filter_map(|picked| picked.into_path().ok()).filter(|file| is_picture(file)).map(|file| file.to_string_lossy().into_owned()).collect()
+}
+
+/// A picture's file as it is, for the editor's preview. Only pictures are given out.
+#[tauri::command(async)]
+fn read_picture(file: String) -> Result<Response, Failure> {
+    let file = PathBuf::from(file);
+    let read = if is_picture(&file) { std::fs::read(&file).ok() } else { None };
+    read.map(Response::new).ok_or_else(|| Failure { error: format!("{} can't be read.", file.file_name().unwrap_or_default().to_string_lossy()) })
+}
+
+/// A scene for the editor: which one it is, and what is in it. Its files come with their whole path.
+#[derive(Serialize)]
+struct Opened {
+    id: String,
+    made: made::Made,
+}
+
+#[tauri::command(async)]
+fn scene_open(file: String) -> Result<Opened, Failure> {
+    let file = PathBuf::from(file);
+    let (Some(mut made), Some(id), Some(folder)) = (made::read(&file).filter(|_| made::is_scene(&file)), made::id_of(&file), file.parent()) else {
+        return Err(Failure { error: "This scene can't be opened.".into() });
+    };
+    for layer in &mut made.layers {
+        layer.file = folder.join(&layer.file).to_string_lossy().into_owned();
+        layer.painted = layer.painted.take().map(|painted| folder.join(painted).to_string_lossy().into_owned());
+    }
+    Ok(Opened { id, made })
+}
+
+#[derive(Serialize)]
+struct Saved {
+    id: String,
+    file: String,
+}
+
+/// The bytes of a picture that the page wrote as text ("data:image/png;base64,...").
+fn from_text(picture: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let data = picture.split_once("base64,").map_or(picture, |(_, data)| data);
+    base64::engine::general_purpose::STANDARD.decode(data).ok()
+}
+
+/// Saves a scene from the editor and puts it into "Your wallpapers". id says which scene it is when it
+/// was saved before. painted has what was painted on a layer, by the layer's number, and picture
+/// is the small picture for the list; both come as text.
+#[tauri::command(async)]
+fn scene_save(id: Option<String>, made: made::Made, painted: HashMap<usize, String>, picture: String, app: AppHandle, shared: State<Shared>) -> Result<Saved, Failure> {
+    const FAILED: &str = "The scene could not be saved.";
+    let all = shared.scenes_folder();
+    let painted: HashMap<usize, Vec<u8>> = painted.iter().filter_map(|(layer, text)| Some((*layer, from_text(text)?))).collect();
+    if let Some(id) = &id {
+        // The small picture of the scene as it was before.
+        thumbs::forget(&all.join(id).join("scene.mmscene"), &shared.pictures);
+    }
+    let file = made::write(&all, id.as_deref(), made, &painted).map_err(|_| Failure { error: FAILED.into() })?;
+    if let Some(small) = from_text(&picture) {
+        let _ = std::fs::create_dir_all(&shared.pictures);
+        let _ = std::fs::write(thumbs::kept(&file, &shared.pictures), small);
+    }
+    shared.add_to_library([file.clone()]);
+    // A screen that shows this scene shows it anew.
+    for video in shared.videos.lock().unwrap().values_mut().filter(|video| video.file == file) {
+        video.stage = Stage::Waiting;
+    }
+    shared.sync(&app);
+    Ok(Saved { id: made::id_of(&file).ok_or_else(|| Failure { error: FAILED.into() })?, file: file.to_string_lossy().into_owned() })
+}
 
 /// Adds a page on the web to "Your wallpapers", by its link.
 #[tauri::command(async)]
@@ -740,7 +852,7 @@ fn picture(file: String, shared: State<Shared>) -> Result<Response, Failure> {
         return Err(Failure { error: NOT_IN_LIST.into() });
     }
     // The picture of a web page is taken by the app itself, once the page has been shown.
-    let picture = if is_page(&file) { std::fs::read(thumbs::kept(&file, &shared.pictures)).ok() } else { thumbs::jpeg(&file, &shared.pictures) };
+    let picture = if is_page(&file) || made::is_scene(&file) { std::fs::read(thumbs::kept(&file, &shared.pictures)).ok() } else { thumbs::jpeg(&file, &shared.pictures) };
     picture.map(Response::new).ok_or_else(|| Failure { error: "There is no picture of this one yet.".into() })
 }
 
@@ -777,7 +889,7 @@ fn set_options(place: String, fit: Option<Fit>, sound: Option<bool>, volume: Opt
     let now = shared.options_now(&place);
     shared.wallpaper.set(&place, now);
     shared.web.set_sound(&place, now.sound);
-    let picture = shared.videos.lock().unwrap().get(&place).map(|video| video.file.clone()).filter(|file| is_picture(file));
+    let picture = shared.videos.lock().unwrap().get(&place).map(|video| video.file.clone()).filter(|file| is_picture(file) || made::is_scene(file));
     if let Some(picture) = picture {
         shared.scenes.set(&place, shared.how(&place, &picture));
     }
@@ -1254,7 +1366,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, scene_open, scene_save, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

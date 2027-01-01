@@ -52,13 +52,15 @@ function placeName(place) {
 
 // ---- Tabs ----
 
-const TABS = ['wallpapers', 'widgets', 'changes', 'icons', 'settings']
+const TABS = ['wallpapers', 'editor', 'widgets', 'changes', 'icons', 'settings']
 
 function showTab(name) {
   if (!TABS.includes(name)) name = TABS[0]
   for (const tab of TABS) $(`tab-${tab}`).hidden = tab !== name
   for (const button of $('tabs').children) button.setAttribute('aria-selected', String(button.dataset.tab === name))
   document.querySelector('main').scrollTop = 0
+  // The editor draws only while its tab shows.
+  dispatchEvent(new CustomEvent('tab', { detail: name }))
 }
 for (const button of $('tabs').children) button.addEventListener('click', () => showTab(button.dataset.tab))
 
@@ -81,7 +83,7 @@ function words(video) {
   if (stage === 'stopped') return [`${name} stopped. Put it on the screen again.`, 'error']
   if (stage === 'held') return [`Stopped ${name} for now: a rule for a program`, '']
   if (paused) return [`Paused ${name}${overAll && paused === 'covered' ? ': windows cover all screens' : WHY[paused] ?? ''}`, '']
-  if (stage === 'playing') return [`${video.look ? 'Showing' : 'Playing'} ${name}`, '']
+  if (stage === 'playing') return [`${video.look || video.scene ? 'Showing' : 'Playing'} ${name}`, '']
   return [`Opening ${name}…`, '']
 }
 
@@ -298,6 +300,10 @@ $('speed').addEventListener('change', () => setOption({ speed: Number($('speed')
 const setTurns = () => api.setTurns(placeNow(), Number($('every').value), $('order').value === 'random').then(refresh)
 $('every').addEventListener('change', setTurns)
 $('order').addEventListener('change', setTurns)
+$('editBtn').addEventListener('click', () => {
+  const file = chosenRow()?.video?.file
+  if (file) editorOpen(file)
+})
 $('resetBtn').addEventListener('click', () => {
   const place = placeNow()
   if (place) act(place, () => api.reset(overAll ? now.screens[0].id : place))
@@ -590,10 +596,12 @@ function update() {
     const page = Boolean(row.video?.page)
     $('fitLine').hidden = page
     $('speedLine').hidden = page
-    // A picture makes no sound. It has effects and colors of its own.
+    // A picture makes no sound. It has effects and colors of its own. A scene's are set in the editor.
     const look = row.video?.look
-    $('soundLine').hidden = Boolean(look)
-    $('volume').hidden = page || Boolean(look)
+    const scene = Boolean(row.video?.scene)
+    $('soundLine').hidden = Boolean(look) || scene
+    $('volume').hidden = page || Boolean(look) || scene
+    $('editBtn').hidden = !scene
     $('lookBox').hidden = !look
     if (look && lookOfFile !== row.video.file) {
       lookOfFile = row.video.file
@@ -631,6 +639,8 @@ function update() {
       picture.textContent = ''
     }
   }
+
+  editorUpdate()
 
   // The widgets of the screen chosen on their tab.
   const screen = screenOf(widgetScreen)

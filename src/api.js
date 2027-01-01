@@ -43,6 +43,12 @@ window.api = {
   shortcutPicture: (shortcut) => call('shortcut_picture', { shortcut }),
   // Gives the bytes of a JPEG.
   picture: (file) => call('picture', { file }),
+  // The editor: choose pictures, read one as it is, open a saved scene, and save one. `painted` has what was
+  // painted on a layer, by the layer's number, and `picture` the small picture for the list, both as text.
+  pickPictures: () => call('pick_pictures'),
+  readPicture: (file) => call('read_picture', { file }),
+  sceneOpen: (file) => call('scene_open', { file }),
+  sceneSave: (id, made, painted, picture) => call('scene_save', { id, made, painted, picture }),
   onChanged: (fn) => listen('changed', () => fn()),
   // A picture of a web page was taken and can be fetched now.
   onPictured: (fn) => listen('pictured', () => fn()),

@@ -6,6 +6,7 @@
 //! With none of the moving effects the picture is drawn once, and then costs nothing at all.
 
 use crate::{
+    made::{self, Layer},
     sound::Listener,
     wallpaper::{desktop_window, output_of, pieces, screens, Event, Fit, Notify, Piece, Screen},
 };
@@ -27,8 +28,9 @@ use windows::{
         Graphics::{
             Direct3D::{Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3}, ID3DBlob, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_DRIVER_TYPE_HARDWARE},
             Direct3D11::{
-                D3D11CreateDevice, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RenderTargetView, ID3D11SamplerState,
-                ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC,
+                D3D11CreateDevice, ID3D11BlendState, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RenderTargetView, ID3D11SamplerState,
+                ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BLEND_DESC,
+                D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_RENDER_TARGET_BLEND_DESC,
                 D3D11_COMPARISON_NEVER, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
                 D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE, D3D11_VIEWPORT,
             },
@@ -280,6 +282,28 @@ struct Numbers {
     feel: [f32; 4],
 }
 
+/// One layer of a scene, on the graphics card.
+struct Drawn {
+    layer: Layer,
+    picture: ID3D11ShaderResourceView,
+    /// Where its waves move. Without it they move everywhere.
+    painted: Option<ID3D11ShaderResourceView>,
+    /// The picture's height for a width of 1.
+    shape: f32,
+}
+
+/// A scene that was made in the editor, ready to be drawn.
+struct Stage {
+    /// What lies over the whole scene.
+    look: Look,
+    /// The layers that can be seen, the bottom one first.
+    layers: Vec<Drawn>,
+    /// The sheet that the layers are drawn onto, one over the other. The desktop is then drawn from it,
+    /// as from a plain picture.
+    sheet: ID3D11RenderTargetView,
+    size: (u32, u32),
+}
+
 struct Drawer {
     /// The screens the picture is drawn on. The first one's window takes the messages.
     outputs: Vec<Output>,
@@ -287,6 +311,13 @@ struct Drawer {
     context: ID3D11DeviceContext,
     corners: ID3D11VertexShader,
     painter: ID3D11PixelShader,
+    /// Draws one layer of a scene, letting what is under it show through where it is see-through.
+    layerer: ID3D11PixelShader,
+    over: ID3D11BlendState,
+    /// One white point: "the waves move everywhere", for a layer that nothing was painted on.
+    everywhere: ID3D11ShaderResourceView,
+    /// The scene, when the file is one. A plain picture has none.
+    stage: Option<Stage>,
     smooth: ID3D11SamplerState,
     numbers: ID3D11Buffer,
     /// The first screen as the graphics card knows it, to wait for the moment it shows a new picture.
@@ -322,9 +353,24 @@ impl Drawer {
         D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
         let (device, context): (ID3D11Device, ID3D11DeviceContext) = (device.unwrap(), context.unwrap());
 
-        let (mut corners, mut painter, mut smooth, mut numbers) = (None, None, None, None);
+        let (mut corners, mut painter, mut layerer, mut over, mut smooth, mut numbers) = (None, None, None, None, None, None);
         device.CreateVertexShader(&compiled(s!("corners"), s!("vs_4_0"))?, None, Some(&mut corners))?;
         device.CreatePixelShader(&compiled(s!("paint"), s!("ps_4_0"))?, None, Some(&mut painter))?;
+        device.CreatePixelShader(&compiled(s!("layer"), s!("ps_4_0"))?, None, Some(&mut layerer))?;
+        // A layer's colors come already multiplied by how solid they are.
+        let mut blend = D3D11_BLEND_DESC::default();
+        blend.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: true.into(),
+            SrcBlend: D3D11_BLEND_ONE,
+            DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOp: D3D11_BLEND_OP_ADD,
+            SrcBlendAlpha: D3D11_BLEND_ONE,
+            DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOpAlpha: D3D11_BLEND_OP_ADD,
+            RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+        };
+        device.CreateBlendState(&blend, Some(&mut over))?;
+        let everywhere = on_card(&device, &[255; 4], 1, 1)?;
         let sampler = D3D11_SAMPLER_DESC {
             Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
             AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
@@ -353,6 +399,10 @@ impl Drawer {
             context,
             corners: corners.unwrap(),
             painter: painter.unwrap(),
+            layerer: layerer.unwrap(),
+            over: over.unwrap(),
+            everywhere,
+            stage: None,
             smooth: smooth.unwrap(),
             numbers: numbers.unwrap(),
             pace: output_of(&screens[0]),
@@ -440,8 +490,8 @@ impl Drawer {
                 }
             }
             let there = self.picture.is_some() && !self.failed;
-            let flowing = there && !self.paused && self.how.look.flows();
-            let following = there && !self.paused && self.how.look.follows();
+            let flowing = there && !self.paused && self.flows();
+            let following = there && !self.paused && self.look().follows();
             if !(flowing || following || (there && self.changed)) {
                 let _ = WaitMessage();
                 continue;
@@ -489,7 +539,7 @@ impl Drawer {
     /// Looks where the mouse is and how loud the music is, and lets what the picture feels glide towards
     /// that. Says whether it changed enough to be seen.
     unsafe fn feel_now(&mut self) -> bool {
-        let look = self.how.look;
+        let look = self.look();
         let mut aim = [0.0f32; 4];
         if look.mouse > 0.0 {
             let mut at = POINT::default();
@@ -555,28 +605,75 @@ impl Drawer {
         (left, top, (right - left).max(1), (bottom - top).max(1))
     }
 
-    /// Reads the picture and puts it on the graphics card. Until then the old one stays.
+    /// What lies over all of it: the scene's own, or what was chosen for a plain picture.
+    fn look(&self) -> Look {
+        self.stage.as_ref().map_or(self.how.look, |stage| stage.look)
+    }
+
+    /// Whether it moves all the time, by itself.
+    fn flows(&self) -> bool {
+        self.look().flows() || self.stage.as_ref().is_some_and(|stage| stage.layers.iter().any(|drawn| drawn.layer.waves > 0.0))
+    }
+
+    /// Reads the picture or the scene and puts it on the graphics card. Until then the old one stays.
     unsafe fn open(&mut self, file: &Path) -> windows::core::Result<()> {
         self.shown = false;
         self.failed = false;
+        if made::is_scene(file) {
+            return self.open_scene(file);
+        }
         let (_, _, wide, high) = self.place();
         let (pixels, wide, high) = read(file, (wide as u32, high as u32))?;
+        self.picture = Some((on_card(&self.device, &pixels, wide, high)?, (wide, high)));
+        self.stage = None;
+        self.lay_out();
+        Ok(())
+    }
+
+    /// Reads a scene that was made in the editor: each layer's picture, and the sheet they are drawn onto.
+    unsafe fn open_scene(&mut self, file: &Path) -> windows::core::Result<()> {
+        let none = windows::core::Error::empty;
+        let scene = made::read(file).ok_or_else(none)?;
+        let folder = file.parent().ok_or_else(none)?;
+        // The sheet: as large as the scene is when it fills the place, and never more than every graphics card can hold.
+        let (_, _, place_wide, place_high) = self.place();
+        let (wide, high) = (scene.size.0.max(1) as f64, scene.size.1.max(1) as f64);
+        let smaller = (place_wide as f64 / wide).max(place_high as f64 / high).min(8192.0 / wide.max(high)).min(1.0);
+        let size = (((wide * smaller).round() as u32).max(1), ((high * smaller).round() as u32).max(1));
+
+        let mut layers = Vec::new();
+        for layer in scene.layers.iter().filter(|layer| !layer.hidden && layer.opacity > 0.0) {
+            // Each picture as large as it is shown. One that can't be read is left out.
+            let shown = ((layer.wide * size.0 as f32).ceil() as u32).max(1);
+            let Ok((pixels, wide, high)) = read(&folder.join(&layer.file), (shown, 1)) else { continue };
+            let Ok(picture) = on_card(&self.device, &pixels, wide, high) else { continue };
+            let painted = layer.painted.as_ref().and_then(|name| read(&folder.join(name), (8192, 8192)).ok()).and_then(|(pixels, wide, high)| on_card(&self.device, &pixels, wide, high).ok());
+            layers.push(Drawn { layer: layer.clone(), picture, painted, shape: high as f32 / wide as f32 });
+        }
+        if layers.is_empty() {
+            return Err(none());
+        }
+
         let description = D3D11_TEXTURE2D_DESC {
-            Width: wide,
-            Height: high,
+            Width: size.0,
+            Height: size.1,
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Usage: D3D11_USAGE_IMMUTABLE,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
             ..Default::default()
         };
-        let data = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr() as *const c_void, SysMemPitch: wide * 4, SysMemSlicePitch: 0 };
-        let (mut texture, mut view) = (None, None);
-        self.device.CreateTexture2D(&description, Some(&data), Some(&mut texture))?;
-        self.device.CreateShaderResourceView(&texture.ok_or_else(windows::core::Error::empty)?, None, Some(&mut view))?;
-        self.picture = Some((view.ok_or_else(windows::core::Error::empty)?, (wide, high)));
+        let (mut texture, mut sheet, mut view) = (None, None, None);
+        self.device.CreateTexture2D(&description, None, Some(&mut texture))?;
+        let texture = texture.ok_or_else(none)?;
+        self.device.CreateRenderTargetView(&texture, None, Some(&mut sheet))?;
+        self.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
+        self.picture = Some((view.ok_or_else(none)?, size));
+        // The waves and colors belong to the layers. Over the whole scene lies only the rest.
+        let look = Look { waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, ..scene.look.tidy() };
+        self.stage = Some(Stage { look, layers, sheet: sheet.ok_or_else(none)?, size });
         self.lay_out();
         Ok(())
     }
@@ -592,6 +689,7 @@ impl Drawer {
 
     unsafe fn fail(&mut self, tell: Tell) {
         self.picture = None;
+        self.stage = None;
         self.shown = false;
         self.failed = true;
         for output in &self.outputs {
@@ -613,19 +711,49 @@ impl Drawer {
         self.drawn = now;
         self.changed = false;
 
-        let look = self.how.look;
+        let look = self.look();
         let (left, top, wide, high) = self.place();
         let high = high as f32;
         let context = &self.context;
         context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context.VSSetShader(&self.corners, None);
-        context.PSSetShader(&self.painter, None);
-        context.PSSetShaderResources(0, Some(&[Some(picture)]));
         context.PSSetSamplers(0, Some(&[Some(self.smooth.clone())]));
         context.PSSetConstantBuffers(0, Some(&[Some(self.numbers.clone())]));
+        if let Some(stage) = &self.stage {
+            // A scene: first its layers onto the sheet, each over the ones below it.
+            context.PSSetShaderResources(0, Some(&[None, None]));
+            context.OMSetRenderTargets(Some(&[Some(stage.sheet.clone())]), None);
+            context.ClearRenderTargetView(&stage.sheet, &[0.0, 0.0, 0.0, 1.0]);
+            context.OMSetBlendState(&self.over, None, u32::MAX);
+            context.PSSetShader(&self.layerer, None);
+            let (sheet_wide, sheet_high) = (stage.size.0 as f32, stage.size.1 as f32);
+            for drawn in &stage.layers {
+                let layer = &drawn.layer;
+                let wide = layer.wide * sheet_wide;
+                let high = wide * drawn.shape;
+                let (left, top) = (layer.x * sheet_wide - wide / 2.0, layer.y * sheet_high - high / 2.0);
+                context.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: left, TopLeftY: top, Width: wide, Height: high, MinDepth: 0.0, MaxDepth: 1.0 }]));
+                let numbers = Numbers {
+                    from: [0.0, 0.0, 1.0, 1.0],
+                    place: [left / sheet_high, top / sheet_high, wide / sheet_high, high / sheet_high],
+                    effects: [layer.waves, 0.0, 0.0, 0.0],
+                    colors: [layer.brightness, layer.contrast, layer.color, layer.hue],
+                    clock: [self.seconds, sheet_wide / sheet_high, layer.opacity, 0.0],
+                    more: [0.0; 4],
+                    feel: [0.0; 4],
+                };
+                context.UpdateSubresource(&self.numbers, 0, None, &numbers as *const Numbers as *const c_void, 0, 0);
+                let painted = drawn.painted.clone().unwrap_or_else(|| self.everywhere.clone());
+                context.PSSetShaderResources(0, Some(&[Some(drawn.picture.clone()), Some(painted)]));
+                context.Draw(3, 0);
+            }
+            context.OMSetBlendState(None, None, u32::MAX);
+        }
+        context.PSSetShader(&self.painter, None);
         let mut lost = false;
         for (at, output) in self.outputs.iter().enumerate() {
             context.OMSetRenderTargets(Some(&[Some(output.target.clone())]), None);
+            context.PSSetShaderResources(0, Some(&[Some(picture.clone())]));
             // Black where the picture does not reach.
             context.ClearRenderTargetView(&output.target, &[0.0, 0.0, 0.0, 1.0]);
             if let Some(Piece { from, to }) = self.pieces[at] {
@@ -705,6 +833,26 @@ unsafe fn read(file: &Path, place: (u32, u32)) -> windows::core::Result<(Vec<u8>
     Ok((pixels, wide, high))
 }
 
+/// Puts a picture on the graphics card, from rows of blue, green, red and alpha.
+unsafe fn on_card(device: &ID3D11Device, pixels: &[u8], wide: u32, high: u32) -> windows::core::Result<ID3D11ShaderResourceView> {
+    let description = D3D11_TEXTURE2D_DESC {
+        Width: wide,
+        Height: high,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        ..Default::default()
+    };
+    let data = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr() as *const c_void, SysMemPitch: wide * 4, SysMemSlicePitch: 0 };
+    let (mut texture, mut view) = (None, None);
+    device.CreateTexture2D(&description, Some(&data), Some(&mut texture))?;
+    device.CreateShaderResourceView(&texture.ok_or_else(windows::core::Error::empty)?, None, Some(&mut view))?;
+    view.ok_or_else(windows::core::Error::empty)
+}
+
 /// How a photo must be turned to stand upright. Cameras and phones write that into the file.
 unsafe fn turn_of(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
     let mut value = PROPVARIANT::default();
@@ -736,9 +884,12 @@ unsafe fn compiled(name: PCSTR, kind: PCSTR) -> windows::core::Result<Vec<u8>> {
 }
 
 /// The programs that run on the graphics card. `corners` lays one big triangle over the part of the
-/// screen that the picture covers. `paint` then gives every point of it its color.
+/// screen that the picture covers. `paint` then gives every point of it its color. `layer` does the
+/// same for one layer of a scene, on the scene's sheet. The editor's preview has the same programs in
+/// its own language, in `src/editor.js`: what changes here changes there.
 const PAINTER: &str = r"
 Texture2D picture : register(t0);
+Texture2D painted : register(t1);
 SamplerState smooth : register(s0);
 
 cbuffer Numbers : register(b0) {
@@ -778,6 +929,33 @@ float cloud(float2 seed) {
     float above = lerp(chance(whole), chance(whole + float2(1.0, 0.0)), part.x);
     float below = lerp(chance(whole + float2(0.0, 1.0)), chance(whole + float2(1.0, 1.0)), part.x);
     return lerp(above, below, part.y);
+}
+
+// One layer of a scene. Here `place` is where the layer lies on the sheet, `effects.x` its waves, and
+// `clock.z` how solid it is. Its colors come, and go out, multiplied by how solid each point is.
+float4 layer(Corner corner) : SV_Target {
+    float seconds = clock.x;
+    float2 here = place.xy + corner.at * place.zw;
+    float2 spot = corner.at;
+    [branch] if (effects.x > 0.0) {
+        // The waves move only where it was painted.
+        float2 reach = effects.x * 0.011 / place.zw * painted.Sample(smooth, corner.at).r;
+        float2 flow = here * 4.5;
+        float2 push = float2(cloud(flow + float2(0.0, seconds * 0.33)), cloud(flow * 1.3 + float2(31.7, -seconds * 0.27))) - 0.5;
+        push += 0.3 * float2(sin(here.y * 19.0 + seconds * 1.3), cos(here.x * 15.0 + seconds * 1.05));
+        spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * reach) + push * reach;
+    }
+    float4 color = picture.Sample(smooth, spot);
+    [branch] if (colors.w != 0.0) {
+        float turn = radians(colors.w);
+        float3 axis = float3(0.57735, 0.57735, 0.57735);
+        color.rgb = color.rgb * cos(turn) + cross(axis, color.rgb) * sin(turn) + axis * dot(axis, color.rgb) * (1.0 - cos(turn));
+    }
+    float grey = dot(color.rgb, float3(0.299, 0.587, 0.114));
+    color.rgb = lerp(float3(grey, grey, grey), color.rgb, 1.0 + colors.z);
+    color.rgb = (color.rgb - 0.5 * color.a) * (1.0 + colors.y) + 0.5 * color.a;
+    color.rgb = clamp(color.rgb * (1.0 + colors.x), 0.0, color.a);
+    return color * clock.z;
 }
 
 float4 paint(Corner corner) : SV_Target {
@@ -901,6 +1079,7 @@ mod tests {
         unsafe {
             assert!(compiled(s!("corners"), s!("vs_4_0")).is_ok_and(|code| !code.is_empty()));
             assert!(compiled(s!("paint"), s!("ps_4_0")).is_ok_and(|code| !code.is_empty()));
+            assert!(compiled(s!("layer"), s!("ps_4_0")).is_ok_and(|code| !code.is_empty()));
         }
     }
 }

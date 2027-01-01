@@ -1,6 +1,6 @@
 [package]
 name = "mmwallpaper"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
 publish = false
 
@@ -15,6 +15,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 url = "2"
+base64 = "0.22"
 # The web view that Windows has, for web pages as wallpaper. The same one the app's own window uses.
 webview2-com = "0.39"
 # Needed by name for `#[implement]`.

@@ -40,8 +40,8 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 #panelState.error { color: var(--error); }
 #panelOptions { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 #panel select { flex: 1; min-width: 0; height: 30px; padding: 0 8px; }
-#panel input[type="range"] { width: 100%; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
-#resetBtn { width: 100%; margin-top: 14px; }
+#panel input[type="range"], #tab-editor input[type="range"] { width: 100%; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+#resetBtn, #editBtn { width: 100%; margin-top: 14px; }
 .pick { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 400; }
 .pick > span:first-child { flex: 0 0 52px; }
 /* A picture's effects and colors: a slider for each. */
@@ -65,6 +65,44 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 #tiles li:hover .remove, .remove:focus-visible { opacity: 1; }
 /* The small copy of a video that follows the mouse while it is dragged. */
 .ghost { position: fixed; z-index: 10; width: 132px; aspect-ratio: 16 / 9; margin: -37px 0 0 -66px; border: 2px solid var(--accent); border-radius: 8px; background: var(--line) center / cover no-repeat; opacity: .9; pointer-events: none; }
+
+/* Editor: the tools in a bar at the top, the layers at the left, and the preview in the rest. */
+#edStart .head { gap: 14px; }
+.edTiles { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
+.edTile { display: block; width: 100%; height: auto; padding: 0; border: 0; background: none; text-align: start; white-space: normal; }
+.edTile .picture { display: block; width: 100%; aspect-ratio: 16 / 9; border: 2px solid transparent; border-radius: 8px; background: var(--line) center / cover no-repeat; }
+.edTile:hover .picture, .edTile:focus-visible .picture { border-color: var(--accent); }
+.edTile .title { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#edBar { flex-wrap: wrap; justify-content: flex-start; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+#edBar .sep { width: 1px; height: 22px; margin: 0 4px; background: var(--line); }
+#edBar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+#edName { flex: none; width: 120px; height: 32px; padding: 0 8px; }
+#edSizeLine { width: 120px; }
+#edSizeLine > span:first-child { flex: none; }
+#edSaid { margin-inline-start: 6px; color: var(--text); }
+#edBody { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 18px; margin-top: 12px; }
+#edSide h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+#edLayers { list-style: none; margin: 0 0 14px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+#edLayers li { display: flex; align-items: center; gap: 6px; padding: 1px 4px; border-radius: 6px; }
+#edLayers li.chosen { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+#edLayers li.target { box-shadow: inset 0 2px 0 var(--accent); }
+#edLayers li.whole { margin-top: 4px; padding-inline-start: 28px; }
+#edLayers input { flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--accent); }
+#edLayers .name { flex: 1; min-width: 0; height: 28px; padding: 0 4px; overflow: hidden; border: 0; background: none; text-align: start; text-overflow: ellipsis; cursor: grab; touch-action: none; }
+#edLayers .whole .name { cursor: pointer; }
+#edLayers .gone { flex: none; width: 24px; height: 24px; padding: 0; border: 0; background: none; font-size: 16px; line-height: 1; }
+#edLayerBox:not([hidden]), #edWholeBox:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
+#edSide .slide > span:first-child { flex-basis: 78px; }
+#edSide p { margin: 0; }
+#edFrame { position: relative; border-radius: 6px; background: #090D15; touch-action: none; }
+#edFrame.painting { cursor: crosshair; }
+#edCanvas { display: block; width: 100%; height: 100%; border-radius: 6px; }
+#edOutline { position: absolute; box-sizing: border-box; border: 1px dashed #ffffff; outline: 1px dashed rgb(0 0 0 / .55); pointer-events: none; }
+.edHandle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 1px solid #000000; border-radius: 2px; background: #ffffff; touch-action: none; }
+.edHandle[data-corner="lt"], .edHandle[data-corner="rb"] { cursor: nwse-resize; }
+.edHandle[data-corner="rt"], .edHandle[data-corner="lb"] { cursor: nesw-resize; }
+#edRing { position: absolute; box-sizing: border-box; border: 1.5px solid #ffffff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .7); transform: translate(-50%, -50%); pointer-events: none; }
+#edTipLine { margin-top: 8px; }
 
 /* Widgets */
 .pills { margin-top: 14px; }
