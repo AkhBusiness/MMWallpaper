@@ -49,6 +49,11 @@ window.api = {
   readPicture: (file) => call('read_picture', { file }),
   sceneOpen: (file) => call('scene_open', { file }),
   sceneSave: (id, made, painted, picture) => call('scene_save', { id, made, painted, picture }),
+  // The drawing programs, which the preview runs as the desktop does.
+  scenePrograms: () => call('scene_programs'),
+  // Saves a scene as it moves: `kind` is 'video' or 'gif'. It asks where to save it, and tells how far it is.
+  sceneExport: (file, kind, seconds, to = null) => call('scene_export', { file, kind, seconds, to }),
+  onExport: (fn) => listen('export', (e) => fn(e.payload)),
   onChanged: (fn) => listen('changed', () => fn()),
   // A picture of a web page was taken and can be fetched now.
   onPictured: (fn) => listen('pictured', () => fn()),

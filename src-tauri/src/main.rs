@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod export;
 mod icons;
 mod made;
+mod rule;
 mod scene;
 mod sound;
 mod thumbs;
@@ -779,6 +781,53 @@ fn scene_open(file: String) -> Result<Opened, Failure> {
     Ok(Opened { id, made })
 }
 
+/// The second part of the drawing programs, which the editor's preview runs too.
+#[tauri::command]
+fn scene_programs() -> &'static str {
+    scene::programs()
+}
+
+/// Saves a picture or a scene of "Your wallpapers" as it moves: as a video, or as a GIF. Without `to`,
+/// it asks where to save it. Gives the file that was written, or nothing when the owner chose none.
+/// While it works, the page is told how far it is, in hundredths.
+#[tauri::command(async)]
+fn scene_export(file: String, kind: String, seconds: u32, to: Option<String>, window: tauri::WebviewWindow, shared: State<Shared>) -> Result<Option<String>, Failure> {
+    let file = PathBuf::from(file);
+    if !shared.library.lock().unwrap().contains(&file) || !(is_picture(&file) || made::is_scene(&file)) {
+        return Err(Failure { error: NOT_IN_LIST.into() });
+    }
+    let app = window.app_handle().clone();
+    let (kind, label, ending) = if kind == "gif" { (export::Kind::Gif, "GIF", "gif") } else { (export::Kind::Video, "Video", "mp4") };
+    let to = match to {
+        Some(to) => PathBuf::from(to),
+        None => {
+            // The scene's name, without what a file's name can't have.
+            let name: String = name_of(&file).chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+            let picked = app.dialog().file().set_parent(&window).add_filter(label, &[ending]).set_file_name(format!("{name}.{ending}")).blocking_save_file();
+            match picked.and_then(|picked| picked.into_path().ok()) {
+                Some(to) => to,
+                None => return Ok(None),
+            }
+        }
+    };
+    let to = if to.extension().is_some_and(|has| has.eq_ignore_ascii_case(ending)) { to } else { to.with_extension(ending) };
+    // As it shows on a screen that it fills, with a picture's own effects and colors.
+    let look = shared.looks.lock().unwrap().get(&*file.to_string_lossy()).copied().unwrap_or_default();
+    let how = How { fit: Fit::Fill, speed: 1.0, look };
+    let mut told = u32::MAX;
+    let saved = export::save(&file, how, &to, kind, seconds, |done, of| {
+        let part = done * 100 / of.max(1);
+        if part != told {
+            told = part;
+            let _ = app.emit("export", part);
+        }
+    });
+    match saved {
+        Ok(()) => Ok(Some(to.to_string_lossy().into_owned())),
+        Err(()) => Err(Failure { error: if kind == export::Kind::Gif { "The GIF could not be saved." } else { "The video could not be saved." }.into() }),
+    }
+}
+
 #[derive(Serialize)]
 struct Saved {
     id: String,
@@ -1366,7 +1415,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, scene_open, scene_save, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
+        .invoke_handler(tauri::generate_handler![state, drop_videos, add_page, set_look, pick_pictures, read_picture, scene_open, scene_save, scene_programs, scene_export, reset, set_autostart, add_videos, remove_video, use_video, picture, set_widget, set_options, set_turns, add_change, remove_change, programs, add_rule, remove_rule, icons_state, icons_size, icons_hidden, icons_save, icons_use, icons_forget, icons_back, shortcut_picture])
         .build(tauri::generate_context!())
         .expect("MMWallpaper could not start");
     app.run(|app, event| match event {

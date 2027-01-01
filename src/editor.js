@@ -9,7 +9,7 @@ const edCanvas = $('edCanvas')
 // What lies over the whole scene, and a look with nothing in it.
 const ED_WHOLE = ['light', 'rain', 'snow', 'depth', 'music', 'mouse']
 const ED_PLAIN = { waves: 0, light: 0, rain: 0, snow: 0, depth: 0, music: 0, mouse: 0, brightness: 0, contrast: 0, color: 0, hue: 0 }
-const ED_KINDS = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', bmp: 'image/bmp', webp: 'image/webp' }
+const ED_FILES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', bmp: 'image/bmp', webp: 'image/webp' }
 
 const ed = {
   // The scene's folder, once it was saved.
@@ -33,11 +33,55 @@ const ed = {
   pointer: null,
   feel: [0, 0],
   running: false,
+  // The scene's file once it was saved, where the mouse is for the rules, and whether "rules of your own" is open.
+  file: null,
+  ruleMouse: [0, 0],
+  ownRules: false,
+  exporting: null,
   last: 0,
   startKey: ''
 }
 
 // ---- The programs for the graphics card ----
+
+// The desktop's own drawing programs, asked for once. The preview runs the very same text, changed
+// word for word into the browser's language: the two are alike but for a few names.
+const edSource = api.scenePrograms()
+
+function edPrograms(text) {
+  const body = text.replaceAll('[branch] ', '').replaceAll(' : SV_Target', '').replace(/(\w+)\.Sample\(smooth, /g, 'look($1, ')
+  const start = `#version 300 es
+precision highp float;
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define frac fract
+#define lerp mix
+#define atan2 atan
+#define saturate(x) clamp(x, 0.0, 1.0)
+uniform sampler2D picture;
+uniform sampler2D painted;
+uniform vec4 from, place, effects, colors, clock, more, feel, show;
+in vec2 at;
+out vec4 result;
+struct Corner { vec2 at; };
+`
+  return {
+    // One layer, onto the sheet. While the brush is in use, what was painted shows in a color.
+    layer: `${start}#define look(sheet, spot) texture(sheet, spot)
+${body}
+void main() {
+  result = layer(Corner(at));
+  result = mix(result, vec4(1.0, 0.45, 0.3, 1.0), texture(painted, at).r * 0.42 * show.x);
+}`,
+    // The sheet onto the screen, with what lies over the whole scene. The sheet was drawn with its first row at the bottom.
+    paint: `${start}vec4 look(sampler2D sheet, vec2 spot) { return texture(sheet, vec2(spot.x, 1.0 - spot.y)); }
+${body}
+void main() {
+  result = paint(Corner(at));
+}`
+  }
+}
 
 const ED_CORNERS = `#version 300 es
 out vec2 at;
@@ -45,136 +89,6 @@ void main() {
   vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
   at = corner;
   gl_Position = vec4(corner * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-}`
-
-const ED_SHARED = `#version 300 es
-precision highp float;
-uniform sampler2D picture;
-uniform sampler2D painted;
-uniform vec4 from, place, effects, colors, clock, more, feel, show;
-in vec2 at;
-out vec4 result;
-
-float chance(vec2 seed) {
-  seed = fract(seed * vec2(123.34, 456.21));
-  seed += dot(seed, seed + 45.32);
-  return fract(seed.x * seed.y);
-}
-
-float cloud(vec2 seed) {
-  vec2 whole = floor(seed);
-  vec2 part = fract(seed);
-  part = part * part * (3.0 - 2.0 * part);
-  float above = mix(chance(whole), chance(whole + vec2(1.0, 0.0)), part.x);
-  float below = mix(chance(whole + vec2(0.0, 1.0)), chance(whole + vec2(1.0, 1.0)), part.x);
-  return mix(above, below, part.y);
-}
-`
-
-// One layer, onto the sheet. While the brush is in use, what was painted shows in a color.
-const ED_LAYER = `${ED_SHARED}
-void main() {
-  float seconds = clock.x;
-  vec2 here = place.xy + at * place.zw;
-  vec2 spot = at;
-  float marked = texture(painted, at).r;
-  if (effects.x > 0.0) {
-    vec2 reach = effects.x * 0.011 / place.zw * marked;
-    vec2 flow = here * 4.5;
-    vec2 push = vec2(cloud(flow + vec2(0.0, seconds * 0.33)), cloud(flow * 1.3 + vec2(31.7, -seconds * 0.27))) - 0.5;
-    push += 0.3 * vec2(sin(here.y * 19.0 + seconds * 1.3), cos(here.x * 15.0 + seconds * 1.05));
-    spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * reach) + push * reach;
-  }
-  vec4 color = texture(picture, spot);
-  if (colors.w != 0.0) {
-    float turn = radians(colors.w);
-    vec3 axis = vec3(0.57735);
-    color.rgb = color.rgb * cos(turn) + cross(axis, color.rgb) * sin(turn) + axis * dot(axis, color.rgb) * (1.0 - cos(turn));
-  }
-  float grey = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-  color.rgb = mix(vec3(grey), color.rgb, 1.0 + colors.z);
-  color.rgb = (color.rgb - 0.5 * color.a) * (1.0 + colors.y) + 0.5 * color.a;
-  color.rgb = clamp(color.rgb * (1.0 + colors.x), vec3(0.0), vec3(color.a));
-  color *= clock.z;
-  result = mix(color, vec4(1.0, 0.45, 0.3, 1.0), marked * 0.42 * show.x);
-}`
-
-// The sheet onto the screen, with what lies over the whole scene.
-const ED_PAINT = `${ED_SHARED}
-void main() {
-  float seconds = clock.x;
-  vec2 here = place.xy + at * place.zw;
-  vec2 per = from.zw / place.zw;
-  vec2 start = from.xy - place.xy * per;
-  vec2 mouse = feel.xy * more.z;
-  float beat = feel.z * more.y;
-
-  vec2 seen = here;
-  if (more.x > 0.0) {
-    vec2 middle = vec2(clock.y, 1.0) * 0.5;
-    vec2 off = (here - middle) / middle;
-    vec2 lean = more.x * 0.08 * (0.5 * vec2(sin(seconds * 0.31), cos(seconds * 0.23)) + mouse);
-    float most = more.x * 0.08 * (1.0 + 2.0 * more.z);
-    seen = middle + off / (1.0 + dot(off, lean)) * (1.0 - most) * middle;
-  }
-  vec2 spot = start + seen * per;
-  vec2 room = more.z * 0.02 * per;
-  spot = 0.5 + (spot - 0.5) * (1.0 - 2.0 * room) * (1.0 - 0.03 * beat);
-  spot += mouse * 0.02 * per;
-  // The sheet was drawn with its first row at the bottom.
-  vec3 color = clamp(texture(picture, vec2(spot.x, 1.0 - spot.y)).rgb * (1.0 + 0.22 * beat), 0.0, 1.0);
-
-  if (effects.y > 0.0) {
-    vec2 away = here - vec2(clock.y * (0.2 + 0.1 * mouse.x), -0.32);
-    float turn = atan(away.x, away.y);
-    float beams = cloud(vec2(turn * 7.0 + seconds * 0.045, seconds * 0.09)) * 0.65 + cloud(vec2(turn * 19.0 - seconds * 0.06, 9.0 + seconds * 0.15)) * 0.35;
-    beams = smoothstep(0.36, 0.84, beams);
-    float near = clamp(1.0 - length(away) / 1.75, 0.0, 1.0);
-    float glow = (beams * near * near + 0.22 * near * near * near) * (0.86 + 0.14 * sin(seconds * 0.55));
-    vec3 shine = vec3(1.0, 0.92, 0.76) * clamp(glow * effects.y * 0.75 * (1.0 + 1.5 * beat), 0.0, 1.0);
-    color = 1.0 - (1.0 - color) * (1.0 - shine);
-  }
-
-  if (effects.z > 0.0) {
-    float wet = 0.0;
-    for (int sheet = 0; sheet < 3; sheet++) {
-      float size = 1.6 - 0.4 * float(sheet);
-      vec2 aside = here + mouse * 0.035 * size;
-      vec2 grid = vec2(aside.x + aside.y * 0.09, aside.y) * vec2(105.0, 4.0) / size;
-      float column = floor(grid.x);
-      float lane = chance(vec2(column, 3.0 + float(sheet)));
-      grid.y -= seconds * 5.5 * (0.75 + 0.5 * lane) + 17.0 * fract(lane * 91.7);
-      vec2 box = floor(grid);
-      vec2 inside = fract(grid);
-      float drop = chance(box + 37.0 * float(sheet));
-      float there = step(drop, 0.08 + 0.42 * effects.z);
-      float middle = 0.5 + 0.6 * (fract(drop * 61.3) - 0.5);
-      float streak = 1.0 - smoothstep(0.02, 0.08, abs(inside.x - middle));
-      float tail = smoothstep(0.58, 1.0, inside.y) * (1.0 - smoothstep(0.97, 1.0, inside.y));
-      wet += streak * tail * there * (0.6 - 0.14 * float(sheet));
-    }
-    color = mix(color, vec3(0.80, 0.86, 0.93), clamp(wet, 0.0, 1.0) * (0.4 + 0.35 * effects.z));
-  }
-
-  if (effects.w > 0.0) {
-    float white = 0.0;
-    for (int sheet = 0; sheet < 4; sheet++) {
-      float boxes = 13.0 + 9.0 * float(sheet);
-      vec2 grid = here * boxes + mouse * 0.5;
-      grid.y -= seconds * (1.5 + 0.3 * float(sheet));
-      float row = floor(grid.y);
-      grid.x += 0.37 * row + 0.22 * sin(seconds * 0.7 + row * 2.1 + float(sheet) * 1.3);
-      vec2 box = floor(grid);
-      vec2 inside = fract(grid);
-      float pick = chance(box + 17.0 * float(sheet));
-      vec2 middle = 0.5 + 0.56 * (vec2(fract(pick * 57.13), fract(pick * 113.71)) - 0.5);
-      float radius = 0.06 + 0.10 * fract(pick * 271.9);
-      float there = step(pick, 0.10 + 0.5 * effects.w);
-      white += (1.0 - smoothstep(radius * 0.35, radius, length(inside - middle))) * there * (0.95 - 0.16 * float(sheet));
-    }
-    color = mix(color, vec3(1.0), clamp(white, 0.0, 1.0) * 0.92);
-  }
-  result = vec4(color, 1.0);
 }`
 
 function edTexture(gl) {
@@ -188,10 +102,12 @@ function edTexture(gl) {
 }
 
 // Gets the graphics card ready, the first time a scene is opened. Nothing when it can't be used.
-function edGl() {
+async function edGl() {
   if (ed.gl) return ed.gl
-  const gl = edCanvas.getContext('webgl2', { alpha: false, antialias: false })
+  const { value: source } = await edSource
+  const gl = source ? edCanvas.getContext('webgl2', { alpha: false, antialias: false }) : null
   if (!gl) return null
+  const programs = edPrograms(source)
   let fine = true
   const program = (paint) => {
     const made = gl.createProgram()
@@ -201,7 +117,8 @@ function edGl() {
       gl.compileShader(shader)
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
         fine = false
-        console.error(gl.getShaderInfoLog(shader))
+        ed.wrong = gl.getShaderInfoLog(shader)
+        console.error(ed.wrong)
       }
       gl.attachShader(made, shader)
     }
@@ -210,8 +127,8 @@ function edGl() {
     for (const name of ['picture', 'painted', 'from', 'place', 'effects', 'colors', 'clock', 'more', 'feel', 'show']) at[name] = gl.getUniformLocation(made, name)
     return { made, at }
   }
-  ed.layerer = program(ED_LAYER)
-  ed.painter = program(ED_PAINT)
+  ed.layerer = program(programs.layer)
+  ed.painter = program(programs.paint)
   if (!fine) return null
   gl.bindVertexArray(gl.createVertexArray())
   // One white point: "the waves move everywhere", for a layer that nothing was painted on.
@@ -226,11 +143,11 @@ function edGl() {
 
 // Reads a picture's file and puts it on the graphics card.
 async function edPart(file) {
-  const gl = edGl()
+  const gl = await edGl()
   if (!gl) throw new Error("The preview can't be drawn with this PC's graphics.")
   const { value, error } = await api.readPicture(file)
   if (!value) throw new Error(error ?? "The picture can't be read.")
-  const kind = ED_KINDS[file.split('.').pop().toLowerCase()] ?? ''
+  const kind = ED_FILES[file.split('.').pop().toLowerCase()] ?? ''
   const blob = new Blob([value], { type: kind })
   const how = { premultiplyAlpha: 'premultiply' }
   let image = await createImageBitmap(blob, how)
@@ -260,7 +177,20 @@ function edMask(part, white) {
   return mask
 }
 
-const edLayer = (name, file) => ({ name, file, x: 0.5, y: 0.5, wide: 1, opacity: 1, hidden: false, waves: 0, brightness: 0, contrast: 0, color: 0, hue: 0, painted: null })
+// What the graphics card draws by itself, without a picture: the number its programs know it by, and its name.
+const ED_KINDS = { sparks: [1, 'Sparks'], smoke: [2, 'Smoke'], aurora: [3, 'Aurora'], stars: [4, 'Stars'], dots: [5, 'Floating dots'] }
+const ED_WHOLE_KINDS = ['aurora', 'stars', 'dots']
+
+// A layer of such a kind. A background fills the scene, and particles get a box of their own below the middle.
+function edKindLayer(kind) {
+  const fills = ED_WHOLE_KINDS.includes(kind)
+  return { ...edLayer(ED_KINDS[kind][1], ''), kind, ...(fills ? { shape: ed.doc.size[1] / ed.doc.size[0] } : { wide: 0.25, shape: 1.4, y: 0.6 }) }
+}
+
+// Such a layer needs nothing of its own on the graphics card.
+const edKindPart = (layer) => ({ kind: true, texture: ed.white, size: null, shape: layer.shape, mask: null, maskTexture: ed.white, stale: false, version: 0 })
+
+const edLayer = (name, file) => ({ name, kind: '', amount: 0.5, shape: 1, move_x: '', move_y: '', grow: '', file, x: 0.5, y: 0.5, wide: 1, opacity: 1, hidden: false, waves: 0, brightness: 0, contrast: 0, color: 0, hue: 0, painted: null })
 const edNameOf = (file) => file.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')
 
 // ---- Opening and closing ----
@@ -278,6 +208,7 @@ async function edStartFrom(file) {
     const part = await edPart(file)
     const name = edNameOf(file)
     ed.id = null
+    ed.file = null
     ed.doc = { name, size: part.size, look: { ...ED_PLAIN }, layers: [edLayer(name, file)] }
     ed.parts = [part]
     edBegin(0)
@@ -285,6 +216,19 @@ async function edStartFrom(file) {
     say(String(e.message ?? e))
   }
   ed.busy = false
+}
+
+// A new scene from a ready-made background: aurora, stars or floating dots.
+async function edStartReady(kind) {
+  if (ed.busy) return
+  say()
+  if (!(await edGl())) return say("The preview can't be drawn with this PC's graphics.")
+  ed.id = null
+  ed.file = null
+  ed.doc = { name: ED_KINDS[kind][1], size: [1920, 1080], look: { ...ED_PLAIN }, layers: [] }
+  ed.doc.layers.push(edKindLayer(kind))
+  ed.parts = [edKindPart(ed.doc.layers[0])]
+  edBegin(0)
 }
 
 // A scene that was saved before, to change it.
@@ -296,8 +240,9 @@ async function edOpenScene(file) {
     const { value, error } = await api.sceneOpen(file)
     if (!value) throw new Error(error)
     const parts = []
+    if (!(await edGl())) throw new Error("The preview can't be drawn with this PC's graphics.")
     for (const layer of value.made.layers) {
-      const part = await edPart(layer.file)
+      const part = layer.kind ? edKindPart(layer) : await edPart(layer.file)
       if (layer.painted) {
         const painted = await api.readPicture(layer.painted)
         if (painted.value) {
@@ -311,6 +256,7 @@ async function edOpenScene(file) {
       parts.push(part)
     }
     ed.id = value.id
+    ed.file = file
     ed.doc = { ...value.made, look: { ...ED_PLAIN, ...value.made.look } }
     ed.parts = parts
     edBegin(ed.doc.layers.length - 1)
@@ -342,6 +288,7 @@ function edClose() {
   if (ed.changed && !confirm('Close this scene without saving its last changes?')) return false
   const gl = ed.gl
   for (const part of new Set([...ed.history, ...ed.future].flatMap((then) => then.parts))) {
+    if (part.kind) continue
     gl.deleteTexture(part.texture)
     gl.deleteTexture(part.maskTexture)
   }
@@ -350,6 +297,7 @@ function edClose() {
   ed.history = []
   ed.future = []
   ed.id = null
+  ed.file = null
   ed.startKey = ''
   $('edWork').hidden = true
   $('edStart').hidden = false
@@ -428,12 +376,89 @@ function edRedo() {
 
 // ---- Drawing ----
 
-// Where a layer lies in the scene, with the scene's width and height as 1.
-function edRect(at) {
+// Rules are small formulas that move a layer, such as "0.02 * sin(t)". They are read here as the app
+// reads them in `src-tauri/src/rule.rs`: numbers, + - * /, brackets, sin cos abs min max, and the names
+// t, mouse_x, mouse_y, beat and pi. Gives what works the rule out, or nothing when it is not written right.
+const ED_CALLS = { sin: [Math.sin, 1], cos: [Math.cos, 1], abs: [Math.abs, 1], min: [Math.min, 2], max: [Math.max, 2] }
+const edRules = new Map()
+
+function edRule(text) {
+  if (!edRules.has(text)) edRules.set(text, edReadRule(text))
+  return edRules.get(text)
+}
+
+function edReadRule(text) {
+  if (!text.trim() || text.length > 200) return null
+  let at = 0
+  const next = () => {
+    while (/\s/.test(text[at] ?? '')) at++
+    return text[at]
+  }
+  const take = (sign) => next() === sign && Boolean(++at)
+  const two = (one, signs) => () => {
+    let part = one()
+    for (;;) {
+      const sign = signs.find(take)
+      if (!sign) return part
+      const [left, right] = [part, one()]
+      part = { '+': (v) => left(v) + right(v), '-': (v) => left(v) - right(v), '*': (v) => left(v) * right(v), '/': (v) => left(v) / right(v) }[sign]
+    }
+  }
+  const one = () => {
+    if (take('-')) {
+      const inner = one()
+      return (v) => -inner(v)
+    }
+    if (take('(')) {
+      const inner = sum()
+      if (!take(')')) throw new Error()
+      return inner
+    }
+    next()
+    const digits = /^[\d.]+/.exec(text.slice(at))
+    if (digits) {
+      at += digits[0].length
+      const number = Number(digits[0])
+      if (Number.isNaN(number)) throw new Error()
+      return () => number
+    }
+    const word = /^[A-Za-z0-9_]+/.exec(text.slice(at))?.[0]
+    if (!word) throw new Error()
+    at += word.length
+    if (Object.hasOwn(ED_CALLS, word)) {
+      const [call, takes] = ED_CALLS[word]
+      if (!take('(')) throw new Error()
+      const numbers = [sum()]
+      while (take(',')) numbers.push(sum())
+      if (!take(')') || numbers.length !== takes) throw new Error()
+      return (v) => call(...numbers.map((number) => number(v)))
+    }
+    if (word === 'pi') return () => Math.PI
+    if (['t', 'mouse_x', 'mouse_y', 'beat'].includes(word)) return (v) => v[word]
+    throw new Error()
+  }
+  const product = two(one, ['*', '/'])
+  const sum = two(product, ['+', '-'])
+  try {
+    const rule = sum()
+    if (next() !== undefined) return null
+    return (v) => {
+      const result = rule(v)
+      return Number.isFinite(result) ? result : 0
+    }
+  } catch {
+    return null
+  }
+}
+
+// Where a layer lies in the scene, with the scene's width and height as 1. With `values`, its rules
+// move it: that is where it is drawn. Without, it is where it rests, which is where its frame shows.
+function edRect(at, values) {
   const layer = ed.doc.layers[at]
-  const wide = layer.wide
-  const high = layer.wide * ed.parts[at].shape * ed.doc.size[0] / ed.doc.size[1]
-  return { left: layer.x - wide / 2, top: layer.y - high / 2, wide, high }
+  const by = (rule) => (values ? edRule(rule)?.(values) ?? 0 : 0)
+  const wide = layer.wide * Math.min(8, Math.max(0.05, 1 + by(layer.grow)))
+  const high = wide * ed.parts[at].shape * ed.doc.size[0] / ed.doc.size[1]
+  return { left: layer.x + by(layer.move_x) - wide / 2, top: layer.y + by(layer.move_y) - high / 2, wide, high }
 }
 
 // Gives the preview its place: as large as fits beside the layers and above the window's lower edge.
@@ -482,17 +507,20 @@ function edDraw(seconds, still) {
   gl.uniform1i(ed.layerer.at.picture, 0)
   gl.uniform1i(ed.layerer.at.painted, 1)
   const painting = ed.tool !== 'move' && !still
+  // The rules rest while a layer is moved or painted on, so that it is where its frame shows.
+  ed.ruleMouse = ed.ruleMouse.map((now, at) => now + ((ed.pointer?.[at] ?? 0) - now) * 0.14)
+  const values = still || painting || ed.drag ? null : { t: seconds, mouse_x: ed.ruleMouse[0], mouse_y: ed.ruleMouse[1], beat: 0 }
   ed.doc.layers.forEach((layer, at) => {
     if (layer.hidden || layer.opacity <= 0) return
     const part = ed.parts[at]
-    const rect = edRect(at)
+    const rect = edRect(at, values)
     const [left, top, w, h] = [rect.left * wide, rect.top * high, rect.wide * wide, rect.high * high]
     gl.viewport(left, high - top - h, w, h)
     set(ed.layerer, 'place', [left / high, top / high, w / high, h / high])
-    set(ed.layerer, 'effects', [layer.waves, 0, 0, 0])
+    set(ed.layerer, 'effects', [layer.waves, ED_KINDS[layer.kind]?.[0] ?? 0, layer.amount, 0])
     set(ed.layerer, 'colors', [layer.brightness, layer.contrast, layer.color, layer.hue])
     set(ed.layerer, 'clock', [seconds, shape, layer.opacity, 0])
-    set(ed.layerer, 'show', [painting && at === ed.chosen ? 1 : 0, 0, 0, 0])
+    set(ed.layerer, 'show', [painting && at === ed.chosen && !layer.kind ? 1 : 0, 0, 0, 0])
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, part.mask ? part.maskTexture : ed.white)
     if (part.mask && part.stale) {
@@ -627,9 +655,21 @@ function edShow() {
       const name = slider.dataset.ed
       slider.value = Math.round(name === 'opacity' ? (1 - layer.opacity) * 100 : name === 'hue' ? layer.hue : layer[name] * 100)
     }
+    // A picture has waves, and can be painted on. What is drawn by itself has an amount.
     const painted = Boolean(ed.parts[ed.chosen].mask)
+    const drawn = Boolean(layer.kind)
+    $('edWavesLine').hidden = $('edPainted').hidden = drawn
+    $('edAmountLine').hidden = !drawn
     $('edPainted').textContent = painted ? 'The waves move only where you painted.' : 'The waves move everywhere. Paint with the brush to keep them to one part.'
-    $('edUnpaint').hidden = !painted
+    $('edUnpaint').hidden = !painted || drawn
+    // How it moves: one of the ready-made ways, or rules of your own.
+    const moves = edMoveOf(layer)
+    $('edMoves').value = moves === 'none' && ed.ownRules ? 'own' : moves
+    $('edRules').hidden = moves === 'none' && !ed.ownRules
+    for (const box of document.querySelectorAll('[data-rule]')) {
+      if (document.activeElement !== box) box.value = layer[box.dataset.rule]
+    }
+    $('edRuleWrong').hidden = [layer.move_x, layer.move_y, layer.grow].every((rule) => !rule.trim() || edRule(rule))
   } else {
     for (const slider of document.querySelectorAll('[data-whole]')) {
       if (document.activeElement !== slider) slider.value = Math.round(ed.doc.look[slider.dataset.whole] * 100)
@@ -641,10 +681,11 @@ function edShow() {
   $('edFrame').classList.toggle('painting', ed.tool !== 'move')
   $('edUndo').disabled = ed.history.length < 2
   $('edRedo').disabled = !ed.future.length
-  $('edSave').disabled = ed.busy
+  $('edSave').disabled = $('edExportGo').disabled = ed.busy
   $('edTip').textContent = ed.tool === 'move'
     ? 'Drag a layer to move it, and a corner to change its size.'
-    : layer ? `Paint on "${layer.name}" where its waves move. The painted part shows in a color.` : 'Choose a layer first: the brush paints where that layer\u2019s waves move.'
+    : layer?.kind ? `"${layer.name}" is drawn by itself and can't be painted on. Choose a picture.`
+      : layer ? `Paint on "${layer.name}" where its waves move. The painted part shows in a color.` : 'Choose a layer first: the brush paints where that layer\u2019s waves move.'
   edMarks()
 }
 
@@ -735,7 +776,7 @@ edCanvas.addEventListener('pointerdown', (down) => {
     ed.drag = { kind: 'move', dx: ed.doc.layers[hit].x - u, dy: ed.doc.layers[hit].y - v, moved: false }
     edShow()
   } else {
-    if (ed.chosen < 0) return
+    if (ed.chosen < 0 || ed.doc.layers[ed.chosen].kind) return
     ed.drag = { kind: 'paint', last: null, moved: true }
     edPaint(u, v)
   }
@@ -853,6 +894,53 @@ $('edAdd').addEventListener('click', async () => {
   edShow()
 })
 
+// Something that moves by itself is added from a list: particles, or a whole background.
+$('edAddKind').addEventListener('change', () => {
+  const kind = $('edAddKind').value
+  $('edAddKind').value = ''
+  if (!ed.doc || !Object.hasOwn(ED_KINDS, kind)) return
+  const layer = edKindLayer(kind)
+  ed.doc.layers.push(layer)
+  ed.parts.push(edKindPart(layer))
+  ed.chosen = ed.doc.layers.length - 1
+  ed.tool = 'move'
+  edCommit()
+})
+
+// How a layer moves. Each ready-made way is three rules: to the right, down, and how much it grows.
+const ED_MOVES = {
+  none: ['', '', ''],
+  sway: ['0.02 * sin(t)', '', ''],
+  float: ['', '0.02 * sin(t * 0.8)', ''],
+  circle: ['0.03 * cos(t * 0.6)', '0.03 * sin(t * 0.6)', ''],
+  breathe: ['', '', '0.04 * sin(t)'],
+  mouse: ['0.03 * mouse_x', '0.03 * mouse_y', ''],
+  beat: ['', '', '0.1 * beat']
+}
+const edMoveOf = (layer) => Object.keys(ED_MOVES).find((name) => ED_MOVES[name].every((rule, at) => rule === [layer.move_x, layer.move_y, layer.grow][at])) ?? 'own'
+
+$('edMoves').addEventListener('change', () => {
+  const layer = ed.doc?.layers[ed.chosen]
+  if (!layer) return
+  const way = $('edMoves').value
+  // "Rules of your own" only opens the three boxes. They keep what they have.
+  ed.ownRules = way === 'own'
+  if (way !== 'own') {
+    [layer.move_x, layer.move_y, layer.grow] = ED_MOVES[way]
+    return edCommit()
+  }
+  edShow()
+})
+
+for (const box of document.querySelectorAll('[data-rule]')) {
+  box.addEventListener('change', () => {
+    const layer = ed.doc?.layers[ed.chosen]
+    if (!layer) return
+    layer[box.dataset.rule] = box.value.trim()
+    edCommit()
+  })
+}
+
 $('edUndo').addEventListener('click', edUndo)
 $('edRedo').addEventListener('click', edRedo)
 addEventListener('keydown', (e) => {
@@ -871,8 +959,9 @@ $('edName').addEventListener('change', () => {
 
 $('edNew').addEventListener('click', edClose)
 
-$('edSave').addEventListener('click', async () => {
-  if (ed.busy || !ed.doc) return
+// Saves the scene into "Your wallpapers". Gives its file, or nothing when it could not be saved.
+async function edSaveNow() {
+  if (ed.busy || !ed.doc) return null
   ed.busy = true
   edShow()
   say()
@@ -893,6 +982,7 @@ $('edSave').addEventListener('click', async () => {
   const { value, error } = await api.sceneSave(ed.id, ed.doc, painted, small.toDataURL('image/jpeg', 0.85))
   if (value) {
     ed.id = value.id
+    ed.file = value.file
     ed.changed = false
     // The pictures are in the scene's own folder now.
     const again = await api.sceneOpen(value.file)
@@ -911,6 +1001,43 @@ $('edSave').addEventListener('click', async () => {
   }
   ed.busy = false
   edShow()
+  return value ? value.file : null
+}
+$('edSave').addEventListener('click', edSaveNow)
+
+// "Save as video": a few seconds of the scene as it moves, as a video or as a GIF. The scene itself is
+// saved first, because the file is made from what is saved.
+const ED_LENGTHS = { video: [5, 10, 20, 30], gif: [5, 10, 15] }
+function edLengths() {
+  fill($('edExportSeconds'), ED_LENGTHS[$('edExportKind').value].map((seconds) => [seconds, `${seconds} seconds`]))
+}
+edLengths()
+$('edExportKind').addEventListener('change', edLengths)
+$('edExport').addEventListener('click', () => {
+  $('edExportRow').hidden = !$('edExportRow').hidden
+  $('edExport').setAttribute('aria-expanded', String(!$('edExportRow').hidden))
+})
+
+// `to` is only given by tests, which can't answer the window that asks where to save.
+async function edExportNow(to = null) {
+  if (ed.busy || !ed.doc) return null
+  const file = ed.changed || !ed.file ? await edSaveNow() : ed.file
+  if (!file) return null
+  ed.busy = true
+  edShow()
+  ed.exporting = $('edExportKind').value === 'gif' ? 'Making the GIF' : 'Making the video'
+  edSay(`${ed.exporting}\u2026`)
+  const { value, error } = await api.sceneExport(file, $('edExportKind').value, Number($('edExportSeconds').value), to)
+  ed.exporting = null
+  ed.busy = false
+  say(error)
+  edSay(value ? `Saved as ${value}` : '')
+  edShow()
+  return value ?? null
+}
+$('edExportGo').addEventListener('click', () => edExportNow())
+api.onExport((part) => {
+  if (ed.exporting) edSay(`${ed.exporting}\u2026 ${part}%`)
 })
 
 // ---- The start: pictures and scenes to choose from ----
@@ -941,6 +1068,8 @@ function editorUpdate() {
   $('edNoPictures').hidden = lists[0][1].length > 0
   $('edScenesHead').hidden = $('edScenes').hidden = lists[1][1].length === 0
 }
+
+for (const tile of document.querySelectorAll('[data-ready]')) tile.addEventListener('click', () => edStartReady(tile.dataset.ready))
 
 $('edOther').addEventListener('click', async () => {
   const { value } = await api.pickPictures()

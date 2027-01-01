@@ -89,31 +89,54 @@
 
   <div id="tab-editor" class="page" role="tabpanel" hidden>
     <div id="edStart">
-      <p class="muted small">A scene is a picture with more pictures on top, each with its own waves and colors. Start from a picture, or open one of your scenes to change it.</p>
+      <p class="muted small">A scene is a picture with more on top: other pictures, sparks, smoke. Each has its own effects. Start from a picture or a ready-made background, or open one of your scenes to change it.</p>
       <div class="row head">
         <h2>Start from a picture</h2>
         <button id="edOther">Another picture</button>
       </div>
       <p id="edNoPictures" class="muted small">There are no pictures in Your wallpapers yet. Click "Another picture" to choose one.</p>
       <ul id="edPictures" class="edTiles"></ul>
+      <h2 class="head">Start from a ready-made background</h2>
+      <ul class="edTiles">
+        <li><button class="edTile" data-ready="aurora"><span class="picture ready-aurora"></span><span class="title">Aurora</span></button></li>
+        <li><button class="edTile" data-ready="stars"><span class="picture ready-stars"></span><span class="title">Stars</span></button></li>
+        <li><button class="edTile" data-ready="dots"><span class="picture ready-dots"></span><span class="title">Floating dots</span></button></li>
+      </ul>
       <h2 id="edScenesHead" class="head">Your scenes</h2>
       <ul id="edScenes" class="edTiles"></ul>
     </div>
     <div id="edWork" hidden>
-      <div id="edBar" class="row" role="toolbar" aria-label="Tools of the editor">
-        <button id="edNew" title="Close this scene and start another">New</button>
-        <button id="edSave" class="primary" title="Save the scene into Your wallpapers">Save</button>
-        <input id="edName" type="text" placeholder="Name of the scene" aria-label="Name of the scene" dir="auto" spellcheck="false" autocomplete="off">
-        <span class="sep"></span>
-        <button id="edUndo" title="Undo (Ctrl+Z)">Undo</button>
-        <button id="edRedo" title="Redo (Ctrl+Y)">Redo</button>
-        <span class="sep"></span>
-        <button id="edMove" aria-pressed="true" title="Move a layer and change its size">Move</button>
-        <button id="edBrush" aria-pressed="false" title="Paint where the layer's waves move">Brush</button>
-        <button id="edEraser" aria-pressed="false" title="Take paint away">Eraser</button>
-        <label class="pick" id="edSizeLine"><span class="muted">Size</span><input id="edSize" type="range" min="2" max="40" step="1" value="12" aria-label="Size of the brush"></label>
-        <span class="sep"></span>
-        <button id="edAdd" title="Put another picture on top, as a new layer">Add picture</button>
+      <div id="edBar" role="toolbar" aria-label="Tools of the editor">
+        <div class="row">
+          <button id="edNew" title="Close this scene and start another">New</button>
+          <button id="edSave" class="primary" title="Save the scene into Your wallpapers">Save</button>
+          <input id="edName" type="text" placeholder="Name of the scene" aria-label="Name of the scene" dir="auto" spellcheck="false" autocomplete="off">
+          <button id="edExport" aria-expanded="false" title="Save a few seconds of the scene as a video or a GIF">Save as video</button>
+          <span class="sep"></span>
+          <button id="edUndo" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="edRedo" title="Redo (Ctrl+Y)">Redo</button>
+        </div>
+        <div id="edExportRow" class="row" hidden>
+          <select id="edExportKind" aria-label="Kind of file"><option value="video">Video (MP4)</option><option value="gif">GIF</option></select>
+          <select id="edExportSeconds" aria-label="How long"></select>
+          <button id="edExportGo" class="primary">Choose where to save</button>
+        </div>
+        <div class="row">
+          <button id="edMove" aria-pressed="true" title="Move a layer and change its size">Move</button>
+          <button id="edBrush" aria-pressed="false" title="Paint where the layer's waves move">Brush</button>
+          <button id="edEraser" aria-pressed="false" title="Take paint away">Eraser</button>
+          <label class="pick" id="edSizeLine"><span class="muted">Size</span><input id="edSize" type="range" min="2" max="40" step="1" value="12" aria-label="Size of the brush"></label>
+          <span class="sep"></span>
+          <button id="edAdd" title="Put another picture on top, as a new layer">Add picture</button>
+          <select id="edAddKind" aria-label="Add something that moves by itself" title="Put something on top that moves by itself">
+            <option value="">Add particles or a background</option>
+            <option value="sparks">Sparks</option>
+            <option value="smoke">Smoke</option>
+            <option value="aurora">Aurora</option>
+            <option value="stars">Stars</option>
+            <option value="dots">Floating dots</option>
+          </select>
+        </div>
       </div>
       <div id="edBody">
         <div id="edSide">
@@ -122,15 +145,32 @@
           <div id="edLayerBox">
             <h3 id="edLayerTitle" dir="auto"></h3>
             <label class="pick slide"><span class="muted">See-through</span><input type="range" data-ed="opacity" min="0" max="100" step="1"></label>
-            <label class="pick slide"><span class="muted">Waves</span><input type="range" data-ed="waves" min="0" max="100" step="1"></label>
+            <label class="pick slide" id="edWavesLine"><span class="muted">Waves</span><input type="range" data-ed="waves" min="0" max="100" step="1"></label>
+            <label class="pick slide" id="edAmountLine" hidden><span class="muted">Amount</span><input type="range" data-ed="amount" min="0" max="100" step="1"></label>
             <p id="edPainted" class="muted small"></p>
             <button id="edUnpaint" hidden>Waves everywhere again</button>
             <label class="pick slide"><span class="muted">Brightness</span><input type="range" data-ed="brightness" min="-100" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Contrast</span><input type="range" data-ed="contrast" min="-100" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Color</span><input type="range" data-ed="color" min="-100" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Hue</span><input type="range" data-ed="hue" min="-180" max="180" step="1"></label>
-          </div>
-          <div id="edWholeBox" hidden>
+            <label class="pick" id="edMovesLine"><span class="muted">Moves</span><select id="edMoves">
+              <option value="none">not at all</option>
+              <option value="sway">sways</option>
+              <option value="float">floats up and down</option>
+              <option value="circle">goes in a circle</option>
+              <option value="breathe">grows and shrinks</option>
+              <option value="mouse">follows the mouse</option>
+              <option value="beat">jumps with the music</option>
+              <option value="own">by rules of your own</option>
+            </select></label>
+            <div id="edRules" hidden>
+              <label class="pick"><span class="muted">Right</span><input type="text" data-rule="move_x" dir="ltr" spellcheck="false" autocomplete="off" aria-label="Rule for how far it goes to the right"></label>
+              <label class="pick"><span class="muted">Down</span><input type="text" data-rule="move_y" dir="ltr" spellcheck="false" autocomplete="off" aria-label="Rule for how far it goes down"></label>
+              <label class="pick"><span class="muted">Grows</span><input type="text" data-rule="grow" dir="ltr" spellcheck="false" autocomplete="off" aria-label="Rule for how much it grows"></label>
+              <p id="edRuleWrong" class="error small" hidden>One of these rules can't be read, so it does nothing.</p>
+              <p class="muted small">A rule is a small formula. <code>t</code> is the time in seconds. 1 is the scene's whole width or height. You can also use <code>mouse_x</code>, <code>mouse_y</code>, <code>beat</code>, <code>sin</code>, <code>cos</code>, <code>abs</code>, <code>min</code> and <code>max</code>.</p>
+            </div>
+          </div>          <div id="edWholeBox" hidden>
             <h3>Whole scene</h3>
             <label class="pick slide"><span class="muted">Light</span><input type="range" data-whole="light" min="0" max="100" step="1"></label>
             <label class="pick slide"><span class="muted">Rain</span><input type="range" data-whole="rain" min="0" max="100" step="1"></label>

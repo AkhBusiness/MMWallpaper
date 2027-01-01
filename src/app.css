@@ -73,7 +73,18 @@ button:where(.page *) { height: 32px; padding: 0 12px; }
 .edTile .picture { display: block; width: 100%; aspect-ratio: 16 / 9; border: 2px solid transparent; border-radius: 8px; background: var(--line) center / cover no-repeat; }
 .edTile:hover .picture, .edTile:focus-visible .picture { border-color: var(--accent); }
 .edTile .title { display: block; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#edBar { flex-wrap: wrap; justify-content: flex-start; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+#edBar { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+#edBar .row { flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
+#edBar select { flex: none; width: auto; height: 32px; padding: 0 8px; }
+.ready-aurora { background: linear-gradient(#060a1f 20%, #1f8f5f 52%, #0b2a3a 64%, #0a0f26) !important; }
+.ready-stars { background: radial-gradient(circle at 20% 30%, #ffffff 0 1px, transparent 2px), radial-gradient(circle at 70% 60%, #ffffff 0 1px, transparent 2px), radial-gradient(circle at 45% 80%, #ffffff 0 1px, transparent 2px), linear-gradient(#050817, #121733) !important; }
+.ready-dots { background: radial-gradient(circle at 25% 40%, rgb(255 140 190 / .45) 0 9px, transparent 11px), radial-gradient(circle at 65% 65%, rgb(130 180 255 / .45) 0 13px, transparent 15px), linear-gradient(#0f0829, #29103d) !important; }
+#edMovesLine select, #edRules input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; }
+#edMovesLine > span:first-child { flex-basis: 78px; font-size: 13px; }
+#edRules:not([hidden]) { display: flex; flex-direction: column; gap: 6px; }
+#edRules .pick > span:first-child { flex-basis: 44px; font-size: 13px; }
+#edRules code { font-size: 12px; }
+#edRuleWrong { color: var(--error); }
 #edBar .sep { width: 1px; height: 22px; margin: 0 4px; background: var(--line); }
 #edBar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 #edName { flex: none; width: 120px; height: 32px; padding: 0 8px; }

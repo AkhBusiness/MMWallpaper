@@ -19,11 +19,26 @@ pub const KIND: &str = "mmscene";
 /// The name of that file in the scene's folder.
 const FILE: &str = "scene.mmscene";
 
-/// One picture of a scene. The first layer is at the bottom.
+/// What the graphics card can draw by itself, without a picture: particles, and whole backgrounds.
+/// The numbers are the ones its drawing program knows them by. A picture is 0.
+pub const KINDS: [(&str, f32); 5] = [("sparks", 1.0), ("smoke", 2.0), ("aurora", 3.0), ("stars", 4.0), ("dots", 5.0)];
+
+/// One layer of a scene: a picture, or something drawn by itself. The first layer is at the bottom.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layer {
     pub name: String,
+    /// Empty for a picture, or one of `KINDS`. Such a layer has no file.
+    pub kind: String,
+    /// How much there is of what is drawn by itself, from 0 to 1.
+    pub amount: f32,
+    /// Its height for a width of 1, when there is no picture to take that from.
+    pub shape: f32,
+    /// Rules that move the layer: small formulas (see `rule.rs`) for how far it goes to the right, in
+    /// widths of the scene, and down, in its heights, and for how much it grows: 1 is twice its size.
+    pub move_x: String,
+    pub move_y: String,
+    pub grow: String,
     /// The picture's file: its name in the scene's folder. From the page it may come as the full path
     /// of a picture that is not in the folder yet.
     pub file: String,
@@ -47,7 +62,7 @@ pub struct Layer {
 
 impl Default for Layer {
     fn default() -> Self {
-        Self { name: String::new(), file: String::new(), x: 0.5, y: 0.5, wide: 1.0, opacity: 1.0, hidden: false, waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, painted: None }
+        Self { name: String::new(), kind: String::new(), amount: 0.5, shape: 1.0, move_x: String::new(), move_y: String::new(), grow: String::new(), file: String::new(), x: 0.5, y: 0.5, wide: 1.0, opacity: 1.0, hidden: false, waves: 0.0, brightness: 0.0, contrast: 0.0, color: 0.0, hue: 0.0, painted: None }
     }
 }
 
@@ -64,7 +79,25 @@ impl Layer {
         self.contrast = within(self.contrast, -1.0, 1.0, 0.0);
         self.color = within(self.color, -1.0, 1.0, 0.0);
         self.hue = within(self.hue, -180.0, 180.0, 0.0);
+        self.amount = within(self.amount, 0.0, 1.0, 0.5);
+        self.shape = within(self.shape, 0.05, 20.0, 1.0);
+        if self.number().is_none() {
+            self.kind.clear();
+        }
+        for rule in [&mut self.move_x, &mut self.move_y, &mut self.grow] {
+            if rule.len() > 200 {
+                rule.clear();
+            }
+        }
         self
+    }
+
+    /// The number of what is drawn by itself, 0 for a picture, and nothing for a kind that is not known.
+    pub fn number(&self) -> Option<f32> {
+        if self.kind.is_empty() {
+            return Some(0.0);
+        }
+        KINDS.iter().find(|(kind, _)| *kind == self.kind).map(|(_, number)| *number)
     }
 }
 
@@ -142,6 +175,12 @@ pub fn write(all: &Path, id: Option<&str>, mut made: Made, painted: &HashMap<usi
     let mut used: Vec<String> = vec![FILE.to_string()];
     for (number, layer) in made.layers.iter_mut().enumerate() {
         *layer = layer.clone().tidy();
+        if !layer.kind.is_empty() {
+            // Drawn by itself: no picture, and nothing to paint on.
+            layer.file.clear();
+            layer.painted = None;
+            continue;
+        }
         // The picture: already in the folder, or copied into it now.
         let from = PathBuf::from(&layer.file);
         let name = match plain(&layer.file) {
@@ -207,7 +246,10 @@ mod tests {
         fs::write(&outside, b"picture").unwrap();
 
         let layer = Layer { name: "Sea".into(), file: outside.to_string_lossy().into_owned(), waves: 0.5, ..Default::default() };
-        let made = Made { name: "My scene".into(), size: (1920, 1080), look: Look::default(), layers: vec![layer.clone(), Layer { wide: 99.0, ..layer }] };
+        let stars = Layer { name: "Stars".into(), kind: "stars".into(), file: "C:\\not\\there.jpg".into(), ..Default::default() };
+        let made = Made { name: "My scene".into(), size: (1920, 1080), look: Look::default(), layers: vec![layer.clone(), Layer { wide: 99.0, ..layer }, stars, Layer { kind: "wind".into(), ..Default::default() }] };
+        assert!(write(&all.join("other"), None, made.clone(), &HashMap::new()).is_err(), "a kind that is not known counts as a picture, and that one has no file");
+        let made = Made { layers: made.layers[..3].to_vec(), ..made };
         let file = write(&all, None, made, &HashMap::from([(0, b"paint".to_vec())])).unwrap();
         let read_back = read(&file).unwrap();
         assert_eq!(read_back.name, "My scene");
@@ -215,6 +257,7 @@ mod tests {
         assert_eq!(read_back.layers[1].file, "picture-2.jpg");
         assert_eq!(read_back.layers[0].painted.as_deref(), Some("painted-1.png"));
         assert_eq!(read_back.layers[1].wide, 4.0);
+        assert_eq!((read_back.layers[2].kind.as_str(), read_back.layers[2].file.as_str(), read_back.layers[2].number()), ("stars", "", Some(4.0)));
         assert_eq!(name(&file), "My scene");
 
         // Saved again with one layer less: its picture goes away, and what was painted stays.
