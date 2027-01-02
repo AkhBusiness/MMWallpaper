@@ -26,12 +26,13 @@ Everything here is planned before 1.0.0. Fixes in between raise the last number 
 | 0.17.0 | Scenes, part 3: real 3D models in a scene. A model is a GLB file and becomes a layer: it can turn by itself, show any side, be seen from above or below, and be lit from the left or the right. Its own colors, pictures, glass and cut-out parts are shown. Not read: a model's own movement, how shiny it is, and models packed with Draco or Meshopt. | Done |
 | 0.18.0 | Widgets, part 4: several designs to choose from, for each screen. Clock: digits, hands, cards, day. Processor and memory: bars, rings, graph. Weather: words, picture of the sky, one line. Asked for by the owner, so themes moved down by one. | Done |
 | 0.19.0 | Themes, on a tab of their own: one file (.mmtheme) that sets a wallpaper, the widgets with their designs, Windows' color (also for the Start menu and the taskbar), dark or light, the icons of This PC and the Recycle Bin, the mouse pointers, and whether the taskbar's buttons sit at the left or in the middle. Every part can be left out. "Save my look as a theme" makes one, "Bring in a theme" and "Save as a file" pass them on, and "Put everything back" restores Windows as it was before the first theme. Three ready-made themes come along, without icons or pointers of their own. Left out: the icon of all folders (Windows asks for administrator rights), and a web page from a file as a theme's wallpaper. | Built, waiting for the owner's test |
-| 0.20.0 | Online library: browse, search, download, and share your own wallpapers, scenes and themes *(to decide: where it lives)* | Planned |
-| 0.21.0 | Screensaver, and the Windows lock screen | Planned |
-| 0.22.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
-| 0.23.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
-| 0.24.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
-| 0.25.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped. Softer movement in the window: tabs, tiles and dragging glide instead of jumping. | Planned |
+| 0.20.0 | Editor, part 3: a small AI finds a part of a picture. Click on the sea, a waterfall or a lamp and the whole part is marked; the brush can correct the mark. The AI works only when asked, not while the wallpaper plays, and is downloaded at its first use so the setup stays small. Two new effects for a marked part: water that flows in one direction (waterfall), and light that flashes. Asked for by the owner, so the later rows moved down by one. | Planned |
+| 0.21.0 | Online library: browse, search, download, and share your own wallpapers, scenes and themes *(to decide: where it lives)* | Planned |
+| 0.22.0 | Screensaver, and the Windows lock screen | Planned |
+| 0.23.0 | Keyboard and mouse lights follow the wallpaper (Corsair, Razer) | Planned |
+| 0.24.0 | Android app: send wallpapers to a phone *(to decide)* | Planned |
+| 0.25.0 | Arabic and English, light and dark, settings, a notice about new versions | Planned |
+| 0.26.0 | Speed and comfort: lowest processor and memory use, free the memory while stopped. Softer movement in the window: tabs, tiles and dragging glide instead of jumping. | Planned |
 | 1.0.0 | First public release, once all of the above work | Planned |
 
 ## Left out
